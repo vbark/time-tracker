@@ -22,19 +22,25 @@ struct TimerView: View {
 
             Spacer(minLength: 8)
 
-            Button(action: vm.toggleTimer) {
-                Label(
-                    vm.timerIsRunning ? "Stop" : "Start",
-                    systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
-                )
-                .frame(minWidth: 64)
+            VStack(spacing: 4) {
+                Button(action: vm.toggleTimer) {
+                    Label(
+                        vm.timerIsRunning ? "Stop" : "Start",
+                        systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
+                    )
+                    .frame(minWidth: 64)
+                }
+                .buttonStyle(ProminentButtonStyle(
+                    fill: vm.timerIsRunning ? .ink : .accent,
+                    label: vm.timerIsRunning ? .appBackground : .onAccent,
+                    height: 38
+                ))
+                .help(vm.timerIsRunning ? "Stop the timer and log the session (⌘T)" : "Start the timer (⌘T)")
+
+                if !vm.timerIsRunning {
+                    BackdatedStartButtons(vm: vm)
+                }
             }
-            .buttonStyle(ProminentButtonStyle(
-                fill: vm.timerIsRunning ? .ink : .accent,
-                label: vm.timerIsRunning ? .appBackground : .onAccent,
-                height: 38
-            ))
-            .help(vm.timerIsRunning ? "Stop the timer and log the session (⌘T)" : "Start the timer (⌘T)")
         }
         .padding(.leading, 20)
         .padding(.trailing, 16)
@@ -88,5 +94,24 @@ struct TimerStatusLine: View {
         return today.remainingHours > 0
             ? "\(HoursFormatter.compact(today.remainingHours)) left today"
             : "Today's \(target) is done"
+    }
+}
+
+/// Starts the timer a few minutes in the past, for when work began before pressing Start.
+struct BackdatedStartButtons: View {
+    let vm: TimeTrackerViewModel
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ForEach(TimeTrackerViewModel.backdateOptions, id: \.self) { minutes in
+                Button("\u{2212}\(minutes)m") {
+                    vm.startTimer(minutesAgo: minutes)
+                }
+                .buttonStyle(QuietButtonStyle(color: .inkSecondary))
+                .monospacedDigit()
+                .help("Start the timer as if you began \(minutes) minutes ago")
+                .accessibilityLabel("Start \(minutes) minutes ago")
+            }
+        }
     }
 }

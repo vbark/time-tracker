@@ -58,6 +58,13 @@ struct TimeTrackerApp: App {
             }
             .keyboardShortcut("t", modifiers: .command)
 
+            ForEach(TimeTrackerViewModel.backdateOptions, id: \.self) { minutes in
+                Button("Start Timer \(minutes) Minutes Ago") {
+                    vm.startTimer(minutesAgo: minutes)
+                }
+                .disabled(vm.timerIsRunning)
+            }
+
             Divider()
 
             Button("Show Timer") {

@@ -63,18 +63,24 @@ struct MenuBarView: View {
                 TimerStatusLine(vm: vm)
             }
 
-            Button(action: vm.toggleTimer) {
-                Label(
-                    vm.timerIsRunning ? "Stop" : "Start",
-                    systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
-                )
-                .frame(maxWidth: .infinity)
+            HStack(spacing: 4) {
+                Button(action: vm.toggleTimer) {
+                    Label(
+                        vm.timerIsRunning ? "Stop" : "Start",
+                        systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
+                    )
+                    .frame(maxWidth: .infinity)
+                }
+                .buttonStyle(ProminentButtonStyle(
+                    fill: vm.timerIsRunning ? .ink : .accent,
+                    label: vm.timerIsRunning ? .appBackground : .onAccent,
+                    height: 32
+                ))
+
+                if !vm.timerIsRunning {
+                    BackdatedStartButtons(vm: vm)
+                }
             }
-            .buttonStyle(ProminentButtonStyle(
-                fill: vm.timerIsRunning ? .ink : .accent,
-                label: vm.timerIsRunning ? .appBackground : .onAccent,
-                height: 32
-            ))
         }
     }
 

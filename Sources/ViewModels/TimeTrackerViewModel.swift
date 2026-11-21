@@ -131,13 +131,33 @@ final class TimeTrackerViewModel {
         timerIsRunning ? stopTimer() : startTimer()
     }
 
-    func startTimer() {
+    /// How far back the timer can be started, for time worked before pressing Start.
+    static let backdateOptions = [5, 10]
+
+    /// Starts the timer, `minutesAgo` minutes in the past when given.
+    /// The start never goes back past midnight or into a session already logged today.
+    func startTimer(minutesAgo: Int = 0) {
+        guard !timerIsRunning else { return }
         let now = Date.now
+        let start = max(now.addingTimeInterval(-Double(minutesAgo) * 60), earliestTimerStart(at: now))
         timerIsRunning = true
-        timerStartTime = now
-        timerElapsed = 0
-        TimerPersistenceService.save(isRunning: true, startTime: now)
+        timerStartTime = start
+        timerElapsed = now.timeIntervalSince(start)
+        TimerPersistenceService.save(isRunning: true, startTime: start)
         startTimerTick()
+    }
+
+    /// Midnight, or the end of today's latest session that has already ended.
+    private func earliestTimerStart(at now: Date) -> Date {
+        let calendar = ledger.calendar
+        let midnight = calendar.startOfDay(for: now)
+        let nowMinute = ClockFormat.minutes(from: now)
+        let lastEnd = ledger.day(on: now)?.sessions
+            .map(\.endMinute)
+            .filter { $0 <= nowMinute }
+            .max()
+        guard let lastEnd else { return midnight }
+        return calendar.date(byAdding: .minute, value: lastEnd, to: midnight) ?? midnight
     }
 
     func stopTimer() {
