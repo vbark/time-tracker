@@ -5,26 +5,28 @@ struct StorageSettingsView: View {
     @Bindable var vm: TimeTrackerViewModel
 
     @State private var showFileImporter = false
+    @State private var dailyTarget = 8.0
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            header
-            HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 14) {
-                    targetCard
-                    startupCard
-                }
-                VStack(spacing: 14) {
-                    storageCard
-                }
-            }
-            Spacer(minLength: 0)
+        VStack(alignment: .leading, spacing: 0) {
+            // The window hides its title bar text, so the view names itself.
+            Text("Settings")
+                .font(.rounded(20, .semibold))
+                .foregroundStyle(Color.ink)
+                .padding(.horizontal, 20)
+                .accessibilityAddTraits(.isHeader)
+
+            form
         }
-        .padding(24)
-        .frame(width: 680, height: 420)
         .background(Color.appBackground)
+        .frame(width: 520)
+        .fixedSize(horizontal: false, vertical: true)
         .onAppear {
+            dailyTarget = vm.settings.dailyTargetHours
             vm.launchAtLogin.refresh()
+        }
+        .onChange(of: dailyTarget) { _, newValue in
+            vm.setDailyTarget(newValue)
         }
         .fileImporter(
             isPresented: $showFileImporter,
@@ -38,126 +40,85 @@ struct StorageSettingsView: View {
         }
     }
 
-    private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Settings")
-                .font(.system(.title2, design: .rounded, weight: .semibold))
-            Text("Minimal setup. Calm defaults. No surprise prompts.")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-        }
-    }
-
-    private var targetCard: some View {
-        SettingsCard(title: "Work Target", systemImage: "target") {
-            SettingsNumberRow(
-                title: "Daily target",
-                suffix: "hours",
-                value: $vm.settings.dailyTargetHours
-            )
-        }
-    }
-
-    private var startupCard: some View {
-        SettingsCard(title: "Startup", systemImage: "power") {
-            Toggle("Open at login", isOn: Binding(
-                get: { vm.launchAtLogin.isEnabled },
-                set: { vm.launchAtLogin.setEnabled($0) }
-            ))
-            .toggleStyle(.switch)
-        }
-    }
-
-    private var storageCard: some View {
-        SettingsCard(title: "Storage", systemImage: "externaldrive") {
-            StoragePathRow(title: "Primary", path: vm.storage.primaryURL.path)
-            StoragePathRow(title: "Backup", path: vm.storage.backupURL.path)
-
-            HStack(spacing: 6) {
-                Circle()
-                    .fill(vm.storage.hasWarning ? Color.warningOrange : Color.balancePositive)
-                    .frame(width: 8, height: 8)
-                Text(vm.storage.statusMessage)
-                    .font(.caption)
-                    .foregroundStyle(vm.storage.hasWarning ? Color.warningOrange : .secondary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-            }
-
-            HStack {
-                Button("Choose...") { showFileImporter = true }
-                Button("Reset") {
-                    vm.storage.resetToDefault()
-                    vm.refreshData()
+    private var form: some View {
+        Form {
+            Section {
+                LabeledContent("Daily target") {
+                    HStack(spacing: 6) {
+                        TextField("Daily target", value: $dailyTarget, format: .number.precision(.fractionLength(0...2)))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .multilineTextAlignment(.trailing)
+                            .frame(width: 64)
+                        Text("hours")
+                            .foregroundStyle(.secondary)
+                    }
                 }
-                Spacer()
+            } footer: {
+                footnote("Every logged day owes this many hours. Time off comes off it. Changing it recalculates all balances.")
             }
-            .controlSize(.small)
+
+            Section {
+                Toggle("Open at login", isOn: Binding(
+                    get: { vm.launchAtLogin.isEnabled },
+                    set: { vm.launchAtLogin.setEnabled($0) }
+                ))
+                if !["Enabled", "Disabled"].contains(vm.launchAtLogin.statusMessage) {
+                    footnote(vm.launchAtLogin.statusMessage)
+                }
+            }
+
+            Section("Time log") {
+                PathRow(title: "File", path: vm.storage.primaryURL.path)
+                PathRow(title: "Backup", path: vm.storage.backupURL.path)
+
+                HStack(spacing: 6) {
+                    Circle()
+                        .fill(vm.storage.hasWarning ? Color.attention : Color.positive)
+                        .frame(width: 7, height: 7)
+                        .accessibilityHidden(true)
+                    Text(vm.storage.statusMessage)
+                        .font(.callout)
+                        .foregroundStyle(vm.storage.hasWarning ? Color.attentionText : .secondary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button("Choose File…") { showFileImporter = true }
+                    Button("Use iCloud Drive") {
+                        vm.storage.resetToDefault()
+                        vm.refreshData()
+                    }
+                    .disabled(vm.settings.csvFilePath.isEmpty)
+                }
+                .controlSize(.small)
+            }
         }
+        .formStyle(.grouped)
+        .scrollContentBackground(.hidden)
+    }
+
+    private func footnote(_ text: String) -> some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.leading)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
-private struct SettingsCard<Content: View>: View {
-    let title: String
-    let systemImage: String
-    @ViewBuilder var content: Content
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .symbolRenderingMode(.hierarchical)
-            content
-        }
-        .padding(16)
-        .frame(width: 310, alignment: .topLeading)
-        .background {
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
-                .fill(Color.cardBackground)
-                .stroke(Color.cardBorder.opacity(0.7), lineWidth: 1)
-                .shadow(color: .black.opacity(0.10), radius: 16, y: 8)
-        }
-    }
-}
-
-private struct SettingsNumberRow: View {
-    let title: String
-    let suffix: String
-    @Binding var value: Double
-
-    var body: some View {
-        HStack {
-            Text(title)
-                .lineLimit(1)
-            Spacer()
-            TextField("", value: $value, format: .number)
-                .textFieldStyle(.roundedBorder)
-                .multilineTextAlignment(.trailing)
-                .frame(width: 64)
-            Text(suffix)
-                .foregroundStyle(.secondary)
-                .frame(width: 40, alignment: .leading)
-        }
-    }
-}
-
-private struct StoragePathRow: View {
+private struct PathRow: View {
     let title: String
     let path: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Text(title)
-                .font(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
+        LabeledContent(title) {
             Text(path)
-                .font(.caption)
+                .font(.callout)
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .truncationMode(.middle)
+                .truncationMode(.head)
                 .textSelection(.enabled)
+                .help(path)
         }
     }
 }

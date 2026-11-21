@@ -1,104 +1,135 @@
 import SwiftUI
+import TimeTrackerLedger
 
+/// The selected day at a glance: its date, hours against the target, and the
+/// sessions drawn on an hour axis.
 struct DaySummaryView: View {
     let vm: TimeTrackerViewModel
 
     var body: some View {
-        HStack(spacing: 0) {
-            statPill(label: "Worked", value: totalText, color: totalColor)
-            Spacer()
-            statPill(label: "Balance", value: balanceText, color: balanceColor)
-            Spacer()
-            statPill(label: "Entries", value: "\(workEntryCount)", color: .accentBlue)
-            Spacer()
-            statusBadge
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.cardBackground)
-                .stroke(Color.cardBorder.opacity(0.65), lineWidth: 1)
-        }
-    }
-
-    private func statPill(label: String, value: String, color: Color) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(label)
-                .font(.caption2)
-                .foregroundStyle(.tertiary)
-                .textCase(.uppercase)
-            Text(value)
-                .font(.system(.title3, design: .rounded, weight: .semibold))
-                .foregroundStyle(color)
-        }
-    }
-
-    private var totalText: String {
-        if vm.dayIsAllOff {
-            return HoursFormatter.duration(vm.dayOffCreditHours)
-        }
-        if vm.dayHasOffDay && vm.dayTotalHours == 0 {
-            return HoursFormatter.duration(vm.dayOffCreditHours)
-        }
-        return HoursFormatter.duration(vm.dayTotalHours)
-    }
-
-    private var totalColor: Color {
-        if vm.dayIsAllOff || (vm.dayHasOffDay && vm.dayTotalHours == 0) {
-            return .balanceNegative
-        }
-        return .primary
-    }
-
-    private var balanceText: String {
-        if vm.selectedDayEntries.isEmpty { return "—" }
-        if vm.dayIsAllOff && vm.dayTotalHours == 0 { return "—" }
-        return HoursFormatter.signedBalance(vm.dayBalance)
-    }
-
-    private var balanceColor: Color {
-        if vm.selectedDayEntries.isEmpty { return .secondary }
-        if vm.dayIsAllOff && vm.dayTotalHours == 0 { return .secondary }
-        return .balanceColor(for: vm.dayBalance)
-    }
-
-    private var workEntryCount: Int {
-        vm.selectedDayEntries.filter { !$0.isOffDay }.count
-    }
-
-    private var statusBadge: some View {
-        Text(statusText)
-            .font(.caption)
-            .fontWeight(.medium)
-            .foregroundStyle(statusColor)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 4)
-            .background {
-                Capsule()
-                    .fill(statusColor.opacity(0.12))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                Text(DayFormat.long(vm.selectedDate))
+                    .font(.rounded(20, .semibold))
+                    .foregroundStyle(Color.ink)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityAddTraits(.isHeader)
+                if vm.selectedDateIsToday {
+                    Text("Today")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Color.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Color.accent.opacity(0.12), in: Capsule())
+                }
             }
-    }
 
-    private var statusText: String {
-        if vm.dayIsAllOff { return "Day Off" }
-        if vm.selectedDayEntries.isEmpty { return "No entries" }
-        if vm.dayHasOffDay && vm.dayTotalHours == 0 { return "Day Off" }
-        if vm.dayBalance > 0 { return "Overtime" }
-        if vm.dayBalance == 0 { return "Target met" }
-        let obligation = max(0, vm.settings.dailyTargetHours - vm.dayOffCreditHours)
-        let remaining = obligation - vm.dayTotalHours
-        let h = Int(remaining)
-        let m = Int((remaining - Double(h)) * 60)
-        return "\(h)h \(m)m left"
-    }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                HoursText(hours: workedHours, size: 28, tabular: false)
+                TargetText(hours: owedHours)
+                Spacer(minLength: 12)
+                statusView
+            }
 
-    private var statusColor: Color {
-        if vm.dayIsAllOff || (vm.dayHasOffDay && vm.dayTotalHours == 0) {
-            return .balanceNegative
+            StripTable(domain: domain, metrics: metrics) {
+                StripRow(metrics: metrics, strip: strip) {
+                    EmptyView()
+                } trailing: {
+                    EmptyView()
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(stripDescription)
         }
-        if vm.selectedDayEntries.isEmpty { return .secondary }
-        if vm.dayBalance >= 0 { return .balancePositive }
-        return .warningOrange
+    }
+
+    // MARK: - Figures
+
+    private var log: DayLog? { vm.selectedDay }
+    private var live: Session? { vm.liveSession(on: vm.selectedDate) }
+    private var workedHours: Double { vm.workedHours(on: vm.selectedDate) }
+    private var owedHours: Double { log?.expectedHours(dailyTarget: vm.dailyTarget) ?? vm.dailyTarget }
+
+    private enum Status {
+        case nothingLogged
+        case dayOff
+        case left(Double)
+        case settled(Double)
+    }
+
+    private var status: Status {
+        if log == nil, live == nil { return .nothingLogged }
+        if let log, log.isOffOnly, live == nil { return .dayOff }
+
+        let remaining = owedHours - workedHours
+        let isPast = Calendar.current.startOfDay(for: vm.selectedDate) < Calendar.current.startOfDay(for: vm.now)
+        if !isPast, remaining > 1.0 / 120 { return .left(remaining) }
+
+        // A day with time off never counts against the balance.
+        let balance = (log?.hasOff ?? false) ? max(0, -remaining) : -remaining
+        return .settled(balance)
+    }
+
+    @ViewBuilder
+    private var statusView: some View {
+        switch status {
+        case .nothingLogged:
+            statusLabel("Nothing logged", color: .inkTertiary)
+        case .dayOff:
+            statusLabel("Day off", color: .inkSecondary)
+        case .left(let hours):
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                HoursText(hours: hours, size: 15)
+                statusLabel("left", color: .inkSecondary)
+            }
+        case .settled(let balance):
+            if abs(balance) < 1.0 / 120 {
+                statusLabel("On target", color: .inkSecondary)
+            } else {
+                HoursText(hours: balance, signed: true, size: 15, color: .balanceText(for: balance))
+                    .help(balance > 0 ? "Over the day's target" : "Short of the day's target")
+            }
+        }
+    }
+
+    private func statusLabel(_ text: String, color: Color) -> some View {
+        Text(text)
+            .font(.system(size: 13))
+            .foregroundStyle(color)
+    }
+
+    // MARK: - Strip
+
+    private var metrics: StripMetrics {
+        StripMetrics(leading: 0, trailing: 0, spacing: 0)
+    }
+
+    private var nowMinute: Int? {
+        vm.selectedDateIsToday ? ClockFormat.minutes(from: vm.now) : nil
+    }
+
+    private var domain: HourDomain {
+        var sessions = log?.sessions ?? []
+        if let live { sessions.append(live) }
+        return .fitting(sessions, including: nowMinute.map { [$0] } ?? [])
+    }
+
+    private var strip: DayStrip {
+        DayStrip(
+            sessions: log?.sessions ?? [],
+            live: live,
+            nowMinute: nowMinute,
+            domain: domain,
+            barHeight: 18
+        )
+    }
+
+    private var stripDescription: String {
+        let sessions = log?.sessions ?? []
+        guard !sessions.isEmpty || live != nil else { return "No sessions" }
+        var parts = sessions.map(DayStrip.describe)
+        if let live { parts.append("Timer running since \(ClockFormat.string(minutes: live.startMinute))") }
+        return parts.joined(separator: ". ")
     }
 }

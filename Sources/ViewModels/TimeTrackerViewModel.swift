@@ -1,4 +1,36 @@
 import SwiftUI
+import TimeTrackerLedger
+
+/// What the detail side of the main window shows.
+enum DetailPane: String, CaseIterable, Identifiable {
+    case timer
+    case statistics
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .timer: "Timer"
+        case .statistics: "Statistics"
+        }
+    }
+}
+
+/// Where today stands against its target, counting the running timer.
+struct TodayStatus {
+    var workedHours: Double
+    /// The daily target, less any time off logged today.
+    var owedHours: Double
+    /// When the running timer brings today to its target. Nil when the timer is
+    /// stopped or the logged entries already cover the day.
+    var targetReachedAt: Date?
+
+    var remainingHours: Double { owedHours - workedHours }
+
+    var progress: Double {
+        owedHours > 0 ? min(1, max(0, workedHours / owedHours)) : 1
+    }
+}
 
 @Observable
 @MainActor
@@ -23,59 +55,74 @@ final class TimeTrackerViewModel {
     // MARK: - Calendar / Selection
 
     var selectedDate: Date = .now {
-        didSet { updateDerivedState() }
+        didSet { updateSelection() }
     }
+
+    /// Whether the add-entry form is open in the timer pane.
+    var isAddingEntry = false
+
+    /// The current time, refreshed on the minute. Views read this instead of asking
+    /// the system clock, so "now" and "today" keep moving while the timer is stopped.
+    private(set) var now = Date.now
+    private var clockTask: Task<Void, Never>?
 
     // MARK: - Derived State
 
+    /// Every logged day with its sums. Rebuilt when entries or the daily target change.
+    private(set) var ledger: Ledger
+
+    /// The selected day's entries, earliest first.
     private(set) var selectedDayEntries: [TimeEntry] = []
-    private(set) var dayTotalHours: Double = 0
-    private(set) var dayOffCreditHours: Double = 0
-    private(set) var dayBalance: Double = 0
-    private(set) var dayIsAllOff: Bool = false
-    private(set) var dayHasOffDay: Bool = false
+    /// The selected day's sums; nil when nothing is logged on it.
+    private(set) var selectedDay: DayLog?
+    /// The week and month around the selected date.
+    private(set) var week: Period
+    private(set) var month: Period
 
-    private(set) var weekHours: Double = 0
-    private(set) var weekExpectedHours: Double = 0
-    private(set) var weekBalance: Double = 0
-    private(set) var weekDays: Int = 0
-
-    private(set) var monthHours: Double = 0
-    private(set) var monthExpectedHours: Double = 0
-    private(set) var monthBalance: Double = 0
-    private(set) var monthDays: Int = 0
-    private(set) var monthWeekdays: Int = 0
-
-    private(set) var totalHours: Double = 0
-    private(set) var totalBalance: Double = 0
-    private(set) var totalDays: Int = 0
-    private(set) var averageDailyHours: Double = 0
-    private(set) var trackingWeekCount: Int = 0
-    private(set) var trackingMonthCount: Int = 0
-    private(set) var averageWeeklyHours: Double = 0
-    private(set) var averageMonthlyHours: Double = 0
-
-    private(set) var datesWithWork: Set<String> = []
-    private(set) var datesWithOffOnly: Set<String> = []
+    var totalBalance: Double { ledger.total.balance }
+    var dailyTarget: Double { ledger.dailyTarget }
 
     // MARK: - Init
 
     init(settings: AppSettings = AppSettings(), storage: StorageService? = nil) {
         self.settings = settings
         self.storage = storage ?? StorageService(settings: settings)
+        let blank = Ledger(days: [], dailyTarget: settings.dailyTargetHours)
+        ledger = blank
+        week = blank.week(containing: .now)
+        month = blank.month(containing: .now)
         loadData()
         restoreTimer()
+        startClock()
+    }
+
+    private func startClock() {
+        clockTask = Task { [weak self] in
+            while !Task.isCancelled {
+                let untilNextMinute = 60 - Calendar.current.component(.second, from: .now)
+                try? await Task.sleep(for: .seconds(untilNextMinute))
+                guard let self else { break }
+                self.now = .now
+            }
+        }
     }
 
     // MARK: - Data Loading
 
     func loadData() {
         entries = storage.loadEntries()
-        updateDerivedState()
+        rebuildLedger()
     }
 
     func refreshData() {
         loadData()
+    }
+
+    /// Changes the daily target and recalculates every balance against it.
+    func setDailyTarget(_ hours: Double) {
+        guard hours.isFinite else { return }
+        settings.dailyTargetHours = min(24, max(0, hours))
+        rebuildLedger()
     }
 
     // MARK: - Timer
@@ -95,9 +142,6 @@ final class TimeTrackerViewModel {
 
     func stopTimer() {
         guard let start = timerStartTime else { return }
-        timerIsRunning = false
-        timerTask?.cancel()
-        timerTask = nil
 
         let end = Date.now
         let entry = TimeEntry(
@@ -108,7 +152,12 @@ final class TimeTrackerViewModel {
             note: "Timer session"
         )
 
-        addEntry(entry)
+        // If the session cannot be saved, keep the timer running rather than lose it.
+        guard addEntry(entry) else { return }
+
+        timerIsRunning = false
+        timerTask?.cancel()
+        timerTask = nil
         timerStartTime = nil
         timerElapsed = 0
         TimerPersistenceService.clear()
@@ -128,11 +177,46 @@ final class TimeTrackerViewModel {
         return String(format: "%02d:%02d:%02d", h, m, s)
     }
 
-    var timerStatusText: String {
-        guard timerIsRunning, let start = timerStartTime else {
-            return "Ready to start"
+    /// The day the running timer started on.
+    var timerDay: Date? {
+        guard timerIsRunning, let start = timerStartTime else { return nil }
+        return ledger.calendar.startOfDay(for: start)
+    }
+
+    /// The running timer as a block on its day's timeline.
+    var liveSession: Session? {
+        guard timerIsRunning, let start = timerStartTime else { return nil }
+        let startMinute = ClockFormat.minutes(from: start)
+        return Session(startMinute: startMinute, endMinute: startMinute + Int(timerElapsed / 60))
+    }
+
+    /// The running timer's block, when it belongs on `date`.
+    func liveSession(on date: Date) -> Session? {
+        guard let timerDay, ledger.calendar.isDate(date, inSameDayAs: timerDay) else { return nil }
+        return liveSession
+    }
+
+    /// Hours worked on `date`, counting the running timer when it started that day.
+    func workedHours(on date: Date) -> Double {
+        let logged = ledger.day(on: date)?.workedHours ?? 0
+        return logged + (liveSession(on: date) == nil ? 0 : timerElapsed / 3600)
+    }
+
+    var today: TodayStatus {
+        let log = ledger.day(on: now)
+        let owed = log?.expectedHours(dailyTarget: dailyTarget) ?? dailyTarget
+        var worked = log?.workedHours ?? 0
+        var reachedAt: Date?
+
+        if let start = timerStartTime, liveSession(on: now) != nil {
+            let neededFromTimer = owed - worked
+            if neededFromTimer > 0 {
+                reachedAt = start.addingTimeInterval(neededFromTimer * 3600)
+            }
+            worked += timerElapsed / 3600
         }
-        return "Started at \(DateFormatter.hourMinute.string(from: start))"
+
+        return TodayStatus(workedHours: worked, owedHours: owed, targetReachedAt: reachedAt)
     }
 
     private func startTimerTick() {
@@ -157,16 +241,20 @@ final class TimeTrackerViewModel {
 
     // MARK: - Entry CRUD
 
-    func addEntry(_ entry: TimeEntry) {
+    /// Returns false, and leaves the entries as they were, when nothing could be saved.
+    @discardableResult
+    func addEntry(_ entry: TimeEntry) -> Bool {
         entries.append(entry)
-        if storage.saveEntries(entries) {
-            updateDerivedState()
-        } else {
+        guard storage.saveEntries(entries) else {
             entries.removeLast()
+            return false
         }
+        rebuildLedger()
+        return true
     }
 
-    func addManualEntry(startTime: String, endTime: String, note: String, isOffDay: Bool) {
+    @discardableResult
+    func addManualEntry(startTime: String, endTime: String, note: String, isOffDay: Bool) -> Bool {
         let entry = TimeEntry(
             date: selectedDate,
             startTime: startTime,
@@ -174,14 +262,14 @@ final class TimeTrackerViewModel {
             isOffDay: isOffDay,
             note: note
         )
-        addEntry(entry)
+        return addEntry(entry)
     }
 
     func deleteEntry(_ entry: TimeEntry) {
         let backup = entries
         entries.removeAll { $0.id == entry.id }
         if storage.saveEntries(entries) {
-            updateDerivedState()
+            rebuildLedger()
         } else {
             entries = backup
         }
@@ -192,7 +280,7 @@ final class TimeTrackerViewModel {
         let backup = entries
         entries[idx] = entry
         if storage.saveEntries(entries) {
-            updateDerivedState()
+            rebuildLedger()
         } else {
             entries = backup
         }
@@ -216,6 +304,14 @@ final class TimeTrackerViewModel {
         }
     }
 
+    var selectedDateIsToday: Bool {
+        isToday(selectedDate)
+    }
+
+    func isToday(_ date: Date) -> Bool {
+        ledger.calendar.isDate(date, inSameDayAs: now)
+    }
+
     // MARK: - Export
 
     func exportData() -> String {
@@ -223,20 +319,18 @@ final class TimeTrackerViewModel {
         output += String(repeating: "=", count: 50) + "\n\n"
         output += "Generated: \(DateFormatter.fullDate.string(from: .now))\n"
         output += "Total Balance: \(HoursFormatter.signedBalance(totalBalance))\n"
-        output += "Days Worked: \(totalDays)\n\n"
+        output += "Days Worked: \(ledger.total.workedDays)\n\n"
 
-        let dates = Set(entries.map(\.dateString)).sorted().reversed()
-        for dateStr in dates {
-            let dayEntries = entries.filter { $0.dateString == dateStr }
-            let hours = dailyHours(for: dateStr)
-            let overtime = dailyBalance(for: dateStr)
-            let allOff = dayEntries.allSatisfy(\.isOffDay)
+        let entriesByDay = Dictionary(grouping: entries) { ledger.calendar.startOfDay(for: $0.date) }
+        for day in ledger.days.reversed() {
+            let dayEntries = entriesByDay[day.date] ?? []
 
-            output += "\n\(dateStr)"
-            if allOff {
+            output += "\n\(DateFormatter.isoDate.string(from: day.date))"
+            if day.isOffOnly {
                 output += " [OFF DAY]"
             } else {
-                output += " - \(String(format: "%.2f", hours))h (OT: \(HoursFormatter.signedBalance(overtime)))"
+                let overtime = HoursFormatter.signedBalance(day.balance(dailyTarget: dailyTarget))
+                output += " - \(String(format: "%.2f", day.workedHours))h (OT: \(overtime))"
             }
             output += "\n" + String(repeating: "-", count: 30) + "\n"
 
@@ -255,141 +349,65 @@ final class TimeTrackerViewModel {
         return output
     }
 
-    // MARK: - Statistics Calculations
+    // MARK: - Derived State
 
-    private func dailyHours(for dateStr: String) -> Double {
-        entries
-            .filter { $0.dateString == dateStr && !$0.isOffDay }
-            .reduce(0) { $0 + $1.effectiveDurationHours }
+    private func rebuildLedger() {
+        let calendar = Calendar.isoWeek
+        let entriesByDay = Dictionary(grouping: entries) { calendar.startOfDay(for: $0.date) }
+        ledger = Ledger(
+            days: entriesByDay.map { DayLog(date: $0.key, entries: $0.value) },
+            dailyTarget: settings.dailyTargetHours,
+            calendar: calendar
+        )
+        updateSelection()
     }
 
-    private func offDayCreditHours(for dateStr: String) -> Double {
-        entries
-            .filter { $0.dateString == dateStr && $0.isOffDay }
-            .reduce(0) { $0 + $1.effectiveDurationHours }
+    private func updateSelection() {
+        let key = DateFormatter.isoDate.string(from: selectedDate)
+        selectedDayEntries = entries
+            .filter { $0.dateString == key }
+            .sorted { ($0.session?.startMinute ?? 0) < ($1.session?.startMinute ?? 0) }
+        selectedDay = ledger.day(on: selectedDate)
+        week = ledger.week(containing: selectedDate)
+        month = ledger.month(containing: selectedDate)
     }
+}
 
-    /// Expected work for a logged day; off-day credit reduces obligation (min 0).
-    private func dailyExpectedHours(for dateStr: String) -> Double {
-        let dayEntries = entries.filter { $0.dateString == dateStr }
-        guard !dayEntries.isEmpty else { return 0 }
+// MARK: - Entries as ledger input
 
-        if dayEntries.contains(where: \.isOffDay) {
-            return max(0, settings.dailyTargetHours - offDayCreditHours(for: dateStr))
-        }
-
-        return settings.dailyTargetHours
+extension TimeEntry {
+    /// The entry as a block on its day's timeline; nil when a time does not parse.
+    var session: Session? {
+        guard let start = ClockFormat.minutes(from: startTime),
+              let end = ClockFormat.minutes(from: endTime) else { return nil }
+        return Session(startMinute: start, endMinute: end, isOff: isOffDay)
     }
+}
 
-    private func expectedHours(in dates: Set<String>) -> Double {
-        dates.reduce(0) { $0 + dailyExpectedHours(for: $1) }
-    }
+extension DayLog {
+    init(date: Date, entries: [TimeEntry]) {
+        var worked = 0.0
+        var offCredit = 0.0
+        var hasWork = false
+        var hasOff = false
 
-    private func dailyBalance(for dateStr: String) -> Double {
-        let dayEntries = entries.filter { $0.dateString == dateStr }
-        guard !dayEntries.isEmpty else { return 0 }
-
-        let workHours = dailyHours(for: dateStr)
-        let offCredit = offDayCreditHours(for: dateStr)
-        let hasOffDay = dayEntries.contains(where: \.isOffDay)
-
-        if hasOffDay {
-            let obligation = max(0, settings.dailyTargetHours - offCredit)
-            return max(0, workHours - obligation)
-        }
-
-        return workHours - settings.dailyTargetHours
-    }
-
-    private func datesInRange(from start: Date, to end: Date) -> Set<String> {
-        let startStr = DateFormatter.isoDate.string(from: start)
-        let endStr = DateFormatter.isoDate.string(from: end)
-        return Set(entries.map(\.dateString).filter { $0 >= startStr && $0 <= endStr })
-    }
-
-    private func workedDays(in dates: Set<String>) -> Int {
-        dates.filter { dateStr in
-            entries.filter { $0.dateString == dateStr }.contains { !$0.isOffDay }
-        }.count
-    }
-
-    private func weekdaysInMonth(year: Int, month: Int) -> Int {
-        let cal = Calendar.current
-        guard let range = cal.range(of: .day, in: .month, for: cal.date(from: DateComponents(year: year, month: month))!) else { return 0 }
-        return range.filter { day in
-            let date = cal.date(from: DateComponents(year: year, month: month, day: day))!
-            return !cal.isDateInWeekend(date)
-        }.count
-    }
-
-    private func updateDerivedState() {
-        let cal = Calendar.current
-        let dateStr = DateFormatter.isoDate.string(from: selectedDate)
-
-        selectedDayEntries = entries.filter { $0.dateString == dateStr }
-        dayTotalHours = dailyHours(for: dateStr)
-        dayOffCreditHours = offDayCreditHours(for: dateStr)
-        dayBalance = dailyBalance(for: dateStr)
-        dayIsAllOff = !selectedDayEntries.isEmpty && selectedDayEntries.allSatisfy(\.isOffDay)
-        dayHasOffDay = selectedDayEntries.contains(where: \.isOffDay)
-
-        let weekday = cal.component(.weekday, from: selectedDate)
-        let daysFromMonday = (weekday + 5) % 7
-        let monday = cal.date(byAdding: .day, value: -daysFromMonday, to: selectedDate)!
-        let sunday = cal.date(byAdding: .day, value: 6, to: monday)!
-        let weekDates = datesInRange(from: monday, to: sunday)
-        weekHours = weekDates.reduce(0) { $0 + dailyHours(for: $1) }
-        weekExpectedHours = expectedHours(in: weekDates)
-        weekBalance = weekDates.reduce(0) { $0 + dailyBalance(for: $1) }
-        weekDays = workedDays(in: weekDates)
-
-        let year = cal.component(.year, from: selectedDate)
-        let month = cal.component(.month, from: selectedDate)
-        let firstOfMonth = cal.date(from: DateComponents(year: year, month: month, day: 1))!
-        let lastDay = cal.range(of: .day, in: .month, for: firstOfMonth)!.upperBound - 1
-        let lastOfMonth = cal.date(from: DateComponents(year: year, month: month, day: lastDay))!
-        let monthDates = datesInRange(from: firstOfMonth, to: lastOfMonth)
-        monthHours = monthDates.reduce(0) { $0 + dailyHours(for: $1) }
-        monthExpectedHours = expectedHours(in: monthDates)
-        monthBalance = monthDates.reduce(0) { $0 + dailyBalance(for: $1) }
-        self.monthDays = workedDays(in: monthDates)
-        monthWeekdays = weekdaysInMonth(year: year, month: month)
-
-        let allDates = Set(entries.map(\.dateString))
-        totalHours = allDates.reduce(0) { $0 + dailyHours(for: $1) }
-        totalBalance = allDates.reduce(0) { $0 + dailyBalance(for: $1) }
-        totalDays = workedDays(in: allDates)
-        averageDailyHours = totalDays > 0 ? totalHours / Double(totalDays) : 0
-
-        var weekKeys = Set<String>()
-        var monthKeys = Set<String>()
-        for loggedDate in allDates {
-            guard let date = DateFormatter.isoDate.date(from: loggedDate) else { continue }
-            let weekday = cal.component(.weekday, from: date)
-            let daysFromMonday = (weekday + 5) % 7
-            let monday = cal.date(byAdding: .day, value: -daysFromMonday, to: date)!
-            weekKeys.insert(DateFormatter.isoDate.string(from: monday))
-
-            let year = cal.component(.year, from: date)
-            let month = cal.component(.month, from: date)
-            monthKeys.insert(String(format: "%04d-%02d", year, month))
-        }
-        trackingWeekCount = weekKeys.count
-        trackingMonthCount = monthKeys.count
-        averageWeeklyHours = trackingWeekCount > 0 ? totalHours / Double(trackingWeekCount) : 0
-        averageMonthlyHours = trackingMonthCount > 0 ? totalHours / Double(trackingMonthCount) : 0
-
-        var work = Set<String>()
-        var offOnly = Set<String>()
-        for dateStr in allDates {
-            let dayEntries = entries.filter { $0.dateString == dateStr }
-            if dayEntries.contains(where: { !$0.isOffDay }) {
-                work.insert(dateStr)
+        for entry in entries {
+            if entry.isOffDay {
+                offCredit += entry.effectiveDurationHours
+                hasOff = true
             } else {
-                offOnly.insert(dateStr)
+                worked += entry.effectiveDurationHours
+                hasWork = true
             }
         }
-        datesWithWork = work
-        datesWithOffOnly = offOnly
+
+        self.init(
+            date: date,
+            workedHours: worked,
+            offCreditHours: offCredit,
+            hasWork: hasWork,
+            hasOff: hasOff,
+            sessions: entries.compactMap(\.session)
+        )
     }
 }

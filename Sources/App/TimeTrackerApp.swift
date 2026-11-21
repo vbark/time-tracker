@@ -4,12 +4,13 @@ import SwiftUI
 struct TimeTrackerApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var vm = TimeTrackerViewModel()
+    @AppStorage("detailPane") private var pane = DetailPane.timer
 
     var body: some Scene {
         Window("Time Tracker", id: AppWindowID.main) {
             MainView(vm: vm)
                 .timeTrackerWindowStyle(applyDefaultSize: true)
-                .tint(Color.accentPurple)
+                .tint(Color.accent)
         }
         .defaultSize(
             width: AppWindowController.defaultSize.width,
@@ -23,7 +24,7 @@ struct TimeTrackerApp: App {
 
         MenuBarExtra {
             MenuBarView(vm: vm)
-                .tint(Color.accentPurple)
+                .tint(Color.accent)
         } label: {
             if vm.timerIsRunning {
                 Label(vm.timerDisplay, systemImage: "clock.fill")
@@ -36,12 +37,21 @@ struct TimeTrackerApp: App {
         Settings {
             StorageSettingsView(vm: vm)
                 .timeTrackerWindowStyle(applyDefaultSize: false)
-                .tint(Color.accentPurple)
+                .tint(Color.accent)
         }
     }
 
     @CommandsBuilder
     private var appCommands: some Commands {
+        CommandGroup(replacing: .newItem) {
+            Button("Add Entry…") {
+                pane = .timer
+                vm.isAddingEntry = true
+                AppWindowController.openMainWindow()
+            }
+            .keyboardShortcut("n", modifiers: .command)
+        }
+
         CommandMenu("Tracker") {
             Button(vm.timerIsRunning ? "Stop Timer" : "Start Timer") {
                 vm.toggleTimer()
@@ -50,8 +60,25 @@ struct TimeTrackerApp: App {
 
             Divider()
 
-            Button("Go to Today") {
-                vm.goToToday()
+            Button("Show Timer") {
+                pane = .timer
+            }
+            .keyboardShortcut("1", modifiers: .command)
+
+            Button("Show Statistics") {
+                pane = .statistics
+            }
+            .keyboardShortcut("2", modifiers: .command)
+
+            Divider()
+
+            // Escape closes the add-entry form when it is open, and otherwise jumps to today.
+            Button(vm.isAddingEntry ? "Close Entry Form" : "Go to Today") {
+                if vm.isAddingEntry {
+                    vm.isAddingEntry = false
+                } else {
+                    vm.goToToday()
+                }
             }
             .keyboardShortcut(.escape, modifiers: [])
 

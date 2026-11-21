@@ -77,14 +77,4 @@ struct TimeEntry: Identifiable, Codable, Equatable, Hashable {
     var dateString: String {
         DateFormatter.isoDate.string(from: date)
     }
-
-    // MARK: - Display Helpers
-
-    var timeRangeDisplay: String {
-        "\(startTime) - \(endTime)"
-    }
-
-    var typeDisplay: String {
-        isOffDay ? "Off Day" : "Work"
-    }
 }

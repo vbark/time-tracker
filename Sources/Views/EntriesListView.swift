@@ -1,80 +1,39 @@
 import SwiftUI
 
+/// The selected day's entries, with the form for adding one by hand.
 struct EntriesListView: View {
     @Bindable var vm: TimeTrackerViewModel
 
-    @State private var selectedEntryID: TimeEntry.ID?
     @State private var editingEntry: TimeEntry?
     @State private var entryToDelete: TimeEntry?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(DateFormatter.fullDate.string(from: vm.selectedDate))
-                        .font(.headline)
-                    Text("\(vm.selectedDayEntries.count) entries")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                SectionTitle(title: "Entries")
                 Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-
-            if vm.selectedDayEntries.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "clock")
-                        .font(.system(size: 28))
-                        .foregroundStyle(.quaternary)
-                    Text("No entries for this day")
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                    Text("Start the timer or add one manually")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 32)
-            } else {
-                Divider()
-                    .padding(.horizontal, 16)
-
-                VStack(spacing: 0) {
-                    ForEach(vm.selectedDayEntries) { entry in
-                        Button {
-                            selectedEntryID = entry.id
-                        } label: {
-                            EntryRow(entry: entry, isSelected: entry.id == selectedEntryID)
-                        }
-                            .buttonStyle(.plain)
-                            .contentShape(Rectangle())
-                            .accessibilityLabel("\(entry.typeDisplay), \(entry.timeRangeDisplay), \(entry.duration)")
-                            .accessibilityHint("Select entry")
-                            .contextMenu {
-                                Button("Edit") { editingEntry = entry }
-                                Divider()
-                                Button("Delete", role: .destructive) { entryToDelete = entry }
-                            }
-
-                        if entry.id != vm.selectedDayEntries.last?.id {
-                            Divider()
-                                .padding(.leading, 52)
-                        }
+                Button {
+                    withAnimation(.easeInOut(duration: 0.18)) {
+                        vm.isAddingEntry.toggle()
                     }
+                } label: {
+                    Label(vm.isAddingEntry ? "Close" : "Add entry", systemImage: vm.isAddingEntry ? "xmark" : "plus")
                 }
-                .padding(.horizontal, 8)
+                .buttonStyle(QuietButtonStyle())
+                .help(vm.isAddingEntry ? "Close the form" : "Log time by hand on this day (⌘N)")
             }
-        }
-        .background {
-            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                .fill(Color.cardBackground)
-                .stroke(Color.cardBorder.opacity(0.65), lineWidth: 1)
+
+            if vm.isAddingEntry {
+                ManualEntryView(vm: vm)
+                    .transition(.opacity)
+            }
+
+            list
         }
         .sheet(item: $editingEntry) { entry in
             EditEntrySheet(vm: vm, entry: entry)
         }
-        .alert("Delete Entry?", isPresented: Binding(
+        .alert("Delete this entry?", isPresented: Binding(
             get: { entryToDelete != nil },
             set: { if !$0 { entryToDelete = nil } }
         )) {
@@ -86,62 +45,167 @@ struct EntriesListView: View {
                 }
             }
         } message: {
-            Text("This action cannot be undone.")
+            Text("It is removed from the time log. This can't be undone.")
+        }
+    }
+
+    @ViewBuilder
+    private var list: some View {
+        let live = vm.liveSession(on: vm.selectedDate)
+
+        if vm.selectedDayEntries.isEmpty, live == nil {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Nothing logged on this day")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Color.ink)
+                Text("Start the timer, or add an entry for time you already worked.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.inkSecondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .card(radius: 12)
+        } else {
+            VStack(spacing: 0) {
+                ForEach(vm.selectedDayEntries) { entry in
+                    EntryRow(
+                        entry: entry,
+                        onEdit: { editingEntry = entry },
+                        onDelete: { entryToDelete = entry }
+                    )
+                    if entry.id != vm.selectedDayEntries.last?.id || live != nil {
+                        Divider()
+                            .overlay(Color.hairline)
+                            .padding(.leading, 30)
+                    }
+                }
+                if let live {
+                    LiveEntryRow(startMinute: live.startMinute, hours: vm.timerElapsed / 3600)
+                }
+            }
+            .padding(.vertical, 4)
+            .card(radius: 12)
         }
     }
 }
 
-// MARK: - Entry Row
+// MARK: - Rows
 
 private struct EntryRow: View {
     let entry: TimeEntry
-    let isSelected: Bool
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    @State private var isHovered = false
 
     var body: some View {
         HStack(spacing: 12) {
-            RoundedRectangle(cornerRadius: 3, style: .continuous)
-                .fill(entry.isOffDay ? Color.balanceNegative : Color.accentPurple)
-                .frame(width: 4, height: 32)
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(entry.isOffDay ? Color.offFill : Color.workFill)
+                .frame(width: 4, height: 26)
 
-            VStack(alignment: .leading, spacing: 2) {
-                if entry.isOffDay {
-                    Text("Off Day")
-                        .font(.subheadline)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.balanceNegative)
-                } else {
-                    Text(entry.timeRangeDisplay)
-                        .font(.system(.subheadline, design: .monospaced))
-                        .fontWeight(.medium)
+            Text("\(entry.startTime) – \(entry.endTime)")
+                .font(.rounded(13, .medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.ink)
+                .fixedSize()
+
+            Text(caption)
+                .font(.system(size: 12))
+                .foregroundStyle(Color.inkSecondary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+
+            Spacer(minLength: 8)
+
+            if isHovered {
+                HStack(spacing: 2) {
+                    iconButton("pencil", label: "Edit entry", action: onEdit)
+                    iconButton("trash", label: "Delete entry", action: onDelete)
                 }
-                if !entry.note.isEmpty {
-                    Text(entry.note)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
+                .transition(.opacity)
             }
 
-            Spacer()
-
-            Text(Self.durationLabel(for: entry))
-                .font(.system(.subheadline, design: .monospaced))
-                .foregroundStyle(entry.isOffDay ? Color.balanceNegative.opacity(0.8) : .secondary)
+            HoursText(hours: entry.effectiveDurationHours, color: entry.isOffDay ? .inkSecondary : .ink)
+                .frame(minWidth: 52, alignment: .trailing)
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 8)
-        .background {
-            if isSelected {
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.accentPurple.opacity(0.12))
-            }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .background(isHovered ? Color.track : .clear)
+        .contentShape(Rectangle())
+        .onHover { hovering in
+            withAnimation(.easeOut(duration: 0.12)) { isHovered = hovering }
         }
+        .onTapGesture(count: 2, perform: onEdit)
+        .contextMenu {
+            Button("Edit…", action: onEdit)
+            Divider()
+            Button("Delete", role: .destructive, action: onDelete)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityLabel)
+        .accessibilityAction(named: "Edit", onEdit)
+        .accessibilityAction(named: "Delete", onDelete)
     }
 
-    private static func durationLabel(for entry: TimeEntry) -> String {
-        if entry.durationHours > 0 { return entry.duration }
-        let recomputed = TimeEntry.calculateDuration(start: entry.startTime, end: entry.endTime, isOffDay: false)
-        return recomputed == "00:00" ? entry.duration : recomputed
+    private var caption: String {
+        if entry.isOffDay {
+            return entry.note.isEmpty ? "Time off" : "Time off, \(entry.note)"
+        }
+        return entry.note
+    }
+
+    private var accessibilityLabel: String {
+        let kind = entry.isOffDay ? "Time off" : "Work"
+        let length = HoursFormatter.spoken(entry.effectiveDurationHours)
+        let note = entry.note.isEmpty ? "" : ", \(entry.note)"
+        return "\(kind), \(entry.startTime) to \(entry.endTime), \(length)\(note)"
+    }
+
+    private func iconButton(_ systemImage: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemImage)
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Color.inkSecondary)
+                .frame(width: 24, height: 24)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+}
+
+/// The running timer, shown in the list before it becomes an entry.
+private struct LiveEntryRow: View {
+    let startMinute: Int
+    let hours: Double
+
+    var body: some View {
+        HStack(spacing: 12) {
+            RoundedRectangle(cornerRadius: 2, style: .continuous)
+                .fill(Color.workFill.opacity(0.45))
+                .frame(width: 4, height: 26)
+
+            Text("\(ClockFormat.string(minutes: startMinute)) – now")
+                .font(.rounded(13, .medium))
+                .monospacedDigit()
+                .foregroundStyle(Color.ink)
+                .fixedSize()
+
+            Text("Timer running")
+                .font(.system(size: 12))
+                .foregroundStyle(Color.inkSecondary)
+
+            Spacer(minLength: 8)
+
+            HoursText(hours: hours, color: .inkSecondary)
+                .frame(minWidth: 52, alignment: .trailing)
+        }
+        .padding(.horizontal, 14)
+        .frame(height: 40)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -151,54 +215,70 @@ private struct EditEntrySheet: View {
     @Bindable var vm: TimeTrackerViewModel
     let entry: TimeEntry
 
-    @State private var startTime: String
-    @State private var endTime: String
-    @State private var note: String
-    @State private var isOffDay: Bool
+    @State private var draft: EntryDraft
+    @State private var isConfirmingDelete = false
     @Environment(\.dismiss) private var dismiss
 
     init(vm: TimeTrackerViewModel, entry: TimeEntry) {
         self.vm = vm
         self.entry = entry
-        _startTime = State(initialValue: entry.startTime)
-        _endTime = State(initialValue: entry.endTime)
-        _note = State(initialValue: entry.note)
-        _isOffDay = State(initialValue: entry.isOffDay)
+        _draft = State(initialValue: EntryDraft(entry: entry))
     }
 
     var body: some View {
-        VStack(spacing: 20) {
-            Text("Edit Entry")
-                .font(.headline)
-
-            Form {
-                TextField("Start Time", text: $startTime)
-                TextField("End Time", text: $endTime)
-                TextField("Note", text: $note)
-                Toggle("Off Day", isOn: $isOffDay)
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Edit entry")
+                    .font(.rounded(15, .semibold))
+                    .foregroundStyle(Color.ink)
+                Text(DayFormat.long(entry.date))
+                    .font(.system(size: 12))
+                    .foregroundStyle(Color.inkSecondary)
             }
-            .formStyle(.grouped)
+
+            EntryFields(draft: $draft)
 
             HStack {
+                Button("Delete…", role: .destructive) { isConfirmingDelete = true }
+                Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }
                     .keyboardShortcut(.cancelAction)
-                Spacer()
-                Button("Save") { save() }
+                Button("Save changes", action: save)
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
             }
         }
         .padding(20)
-        .frame(width: 360)
+        .frame(width: 400)
+        .background(Color.appBackground)
+        .alert("Delete this entry?", isPresented: $isConfirmingDelete) {
+            Button("Cancel", role: .cancel) {}
+            Button("Delete", role: .destructive) {
+                vm.deleteEntry(entry)
+                dismiss()
+            }
+        } message: {
+            Text("It is removed from the time log. This can't be undone.")
+        }
     }
 
     private func save() {
+        // Only what was changed is written back. A time the picker could not parse
+        // shows a default, and must not replace the stored value unless it was edited.
+        let original = EntryDraft(entry: entry)
         var updated = entry
-        updated.startTime = startTime
-        updated.endTime = endTime
-        updated.note = note
-        updated.isOffDay = isOffDay
-        updated.duration = TimeEntry.calculateDuration(start: startTime, end: endTime, isOffDay: isOffDay)
+        if draft.start != original.start { updated.startTime = draft.startTime }
+        if draft.end != original.end { updated.endTime = draft.endTime }
+        updated.note = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.isOffDay = draft.isOffDay
+
+        let timesChanged = updated.startTime != entry.startTime || updated.endTime != entry.endTime
+        if timesChanged || updated.isOffDay != entry.isOffDay {
+            updated.duration = TimeEntry.calculateDuration(
+                start: updated.startTime,
+                end: updated.endTime,
+                isOffDay: updated.isOffDay
+            )
+        }
         vm.updateEntry(updated)
         dismiss()
     }

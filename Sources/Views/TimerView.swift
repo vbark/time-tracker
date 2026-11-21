@@ -1,54 +1,92 @@
 import SwiftUI
 
+/// The live timer: elapsed time, what it means for today, and the one button.
 struct TimerView: View {
+    let vm: TimeTrackerViewModel
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.timerDisplay)
+                    .font(.rounded(44, .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(vm.timerIsRunning ? Color.ink : Color.inkTertiary)
+                    .contentTransition(.numericText())
+                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: vm.timerDisplay)
+                    .accessibilityLabel("Timer")
+                    .accessibilityValue(vm.timerIsRunning ? vm.timerDisplay : "Stopped")
+
+                TimerStatusLine(vm: vm)
+            }
+
+            Spacer(minLength: 8)
+
+            Button(action: vm.toggleTimer) {
+                Label(
+                    vm.timerIsRunning ? "Stop" : "Start",
+                    systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
+                )
+                .frame(minWidth: 64)
+            }
+            .buttonStyle(ProminentButtonStyle(
+                fill: vm.timerIsRunning ? .ink : .accent,
+                label: vm.timerIsRunning ? .appBackground : .onAccent,
+                height: 38
+            ))
+            .help(vm.timerIsRunning ? "Stop the timer and log the session (⌘T)" : "Start the timer (⌘T)")
+        }
+        .padding(.leading, 20)
+        .padding(.trailing, 16)
+        .padding(.vertical, 14)
+        .card()
+    }
+}
+
+/// One line under the timer: whether it runs, and what that means for today's target.
+struct TimerStatusLine: View {
     let vm: TimeTrackerViewModel
 
     var body: some View {
-        VStack(spacing: 16) {
-            VStack(spacing: 6) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(vm.timerIsRunning ? Color.balancePositive : .secondary.opacity(0.4))
-                        .frame(width: 8, height: 8)
-                    Text(vm.timerIsRunning ? "Running" : "Ready")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Text(vm.timerDisplay)
-                    .font(.system(size: 56, weight: .light, design: .monospaced))
-                    .contentTransition(.numericText())
-                    .animation(.easeInOut(duration: 0.15), value: vm.timerDisplay)
-                    .foregroundStyle(vm.timerIsRunning ? .primary : .secondary)
-
-                if vm.timerIsRunning, let start = vm.timerStartTime {
-                    Text("Since \(DateFormatter.hourMinute.string(from: start))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                }
+        HStack(spacing: 6) {
+            Circle()
+                .fill(vm.timerIsRunning ? Color.positive : Color.inkTertiary.opacity(0.5))
+                .frame(width: 7, height: 7)
+                .accessibilityHidden(true)
+            Text(headline)
+                .foregroundStyle(Color.inkSecondary)
+            if let outlook {
+                Text(outlook)
+                    .foregroundStyle(Color.ink)
             }
+        }
+        .font(.system(size: 12))
+        .monospacedDigit()
+        .lineLimit(1)
+    }
 
-            Button(action: vm.toggleTimer) {
-                HStack(spacing: 6) {
-                    Image(systemName: vm.timerIsRunning ? "stop.fill" : "play.fill")
-                        .font(.system(size: 11))
-                    Text(vm.timerIsRunning ? "Stop" : "Start")
-                        .fontWeight(.medium)
-                }
-                .frame(width: 120)
+    private var headline: String {
+        guard vm.timerIsRunning, let start = vm.timerStartTime else { return "Not running" }
+        return "Since \(DateFormatter.hourMinute.string(from: start))"
+    }
+
+    /// What the timer means for today. Nil when there is nothing useful to add.
+    private var outlook: String? {
+        let today = vm.today
+        guard today.owedHours > 0 else { return nil }
+        let target = HoursFormatter.target(today.owedHours)
+
+        if vm.timerIsRunning {
+            guard vm.liveSession(on: vm.now) != nil else { return nil }
+            if today.remainingHours > 0, let reachedAt = today.targetReachedAt {
+                return "\(target) reached at \(DateFormatter.hourMinute.string(from: reachedAt))"
             }
-            .controlSize(.large)
-            .buttonStyle(.borderedProminent)
-            .tint(vm.timerIsRunning ? Color.balanceNegative : Color.accentPurple)
-            .keyboardShortcut("t", modifiers: .command)
+            return "\(target) reached, \(HoursFormatter.compact(-today.remainingHours)) over"
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 20)
-        .background {
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(Color.cardBackground)
-                .stroke(Color.cardBorder.opacity(0.7), lineWidth: 1)
-                .shadow(color: .black.opacity(0.12), radius: 18, y: 8)
-        }
+
+        if today.workedHours == 0 { return nil }
+        return today.remainingHours > 0
+            ? "\(HoursFormatter.compact(today.remainingHours)) left today"
+            : "Today's \(target) is done"
     }
 }

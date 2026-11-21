@@ -1,33 +1,39 @@
 import SwiftUI
 import UniformTypeIdentifiers
 
-struct TrackerToolbarButtons: View {
+struct TrackerToolbar: ToolbarContent {
     let vm: TimeTrackerViewModel
-    @Binding var showsStatistics: Bool
+    @Binding var pane: DetailPane
 
-    var body: some View {
-        Button {
-            vm.goToToday()
-        } label: {
-            Label("Today", systemImage: "calendar")
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            Picker("View", selection: $pane) {
+                ForEach(DetailPane.allCases) { pane in
+                    Text(pane.title).tag(pane)
+                }
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .help("Switch between the timer and statistics (⌘1, ⌘2)")
         }
-        .help("Go to Today")
 
-        Button {
-            vm.refreshData()
-        } label: {
-            Label("Refresh", systemImage: "arrow.clockwise")
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                vm.goToToday()
+            } label: {
+                Label("Today", systemImage: "calendar")
+            }
+            .help("Go to today (Esc)")
+
+            Button {
+                vm.refreshData()
+            } label: {
+                Label("Reload", systemImage: "arrow.clockwise")
+            }
+            .help("Reload the time log from disk (⌘R)")
+
+            ExportToolbarButton(vm: vm)
         }
-        .help("Refresh Data")
-
-        ExportToolbarButton(vm: vm)
-
-        Button {
-            showsStatistics.toggle()
-        } label: {
-            Label("Statistics", systemImage: showsStatistics ? "chart.bar.fill" : "chart.bar")
-        }
-        .help(showsStatistics ? "Show Timer" : "Show Statistics")
     }
 }
 
@@ -43,7 +49,7 @@ private struct ExportToolbarButton: View {
         } label: {
             Label("Export", systemImage: "square.and.arrow.up")
         }
-        .help("Export Data")
+        .help("Export every entry as a text file")
         .fileExporter(
             isPresented: $showExporter,
             document: TextExportDocument(content: exportContent),

@@ -9,134 +9,116 @@ struct MenuBarView: View {
             header
                 .padding(.horizontal, 16)
                 .padding(.top, 14)
-                .padding(.bottom, 10)
+                .padding(.bottom, 12)
 
-            Divider()
-
-            VStack(alignment: .leading, spacing: 8) {
-                HStack(spacing: 6) {
-                    Circle()
-                        .fill(vm.timerIsRunning ? Color.balancePositive : .secondary.opacity(0.4))
-                        .frame(width: 8, height: 8)
-                    Text(vm.timerIsRunning ? "Running" : "Stopped")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-
-                Text(vm.timerDisplay)
-                    .font(.system(size: 28, weight: .medium, design: .monospaced))
-                    .frame(maxWidth: .infinity, alignment: .center)
-
-                if vm.timerIsRunning {
-                    Text(vm.timerStatusText)
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                }
-
-                Button(action: vm.toggleTimer) {
-                    HStack(spacing: 4) {
-                        Image(systemName: vm.timerIsRunning ? "stop.fill" : "play.fill")
-                            .font(.caption2)
-                        Text(vm.timerIsRunning ? "Stop" : "Start")
-                    }
-                    .frame(maxWidth: .infinity)
-                }
-                .controlSize(.regular)
-                .buttonStyle(.borderedProminent)
-                .tint(vm.timerIsRunning ? Color.balanceNegative : Color.accentPurple)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 10)
-
-            Divider()
-
-            todaySection
+            timer
                 .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .padding(.bottom, 14)
+
+            Divider()
+                .overlay(Color.hairline)
+
+            today
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+            Divider()
+                .overlay(Color.hairline)
+
+            footer
+                .padding(.horizontal, 8)
+                .padding(.vertical, 6)
         }
-        .frame(width: 260)
+        .frame(width: 272)
         .fixedSize(horizontal: false, vertical: true)
         .background(Color.appBackground)
         .background(MainWindowOpenHandler(openWindow: openWindow))
     }
 
     private var header: some View {
-        HStack(alignment: .center, spacing: 8) {
-            Button {
-                AppWindowController.openMainWindow()
-            } label: {
-                Text("Time Tracker")
-                    .font(.headline)
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
+        HStack(alignment: .firstTextBaseline) {
+            Text("Balance")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Color.inkSecondary)
+            Spacer()
+            HoursText(
+                hours: vm.totalBalance,
+                signed: true,
+                size: 13,
+                color: .balanceText(for: vm.totalBalance)
+            )
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var timer: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(vm.timerDisplay)
+                    .font(.rounded(30, .medium))
+                    .monospacedDigit()
+                    .foregroundStyle(vm.timerIsRunning ? Color.ink : Color.inkTertiary)
+                    .accessibilityLabel("Timer")
+                    .accessibilityValue(vm.timerIsRunning ? vm.timerDisplay : "Stopped")
+                TimerStatusLine(vm: vm)
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens the main Time Tracker window")
 
-            Spacer(minLength: 4)
-
-            Text(HoursFormatter.signedBalance(vm.totalBalance))
-                .font(.system(.caption, design: .monospaced, weight: .bold))
-                .foregroundStyle(Color.balanceColor(for: vm.totalBalance))
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
-                .background {
-                    Capsule()
-                        .fill(Color.balanceColor(for: vm.totalBalance).opacity(0.12))
-                }
-                .layoutPriority(1)
-
-            Button {
-                NSApplication.shared.terminate(nil)
-            } label: {
-                Image(systemName: "power")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .frame(width: 24, height: 24)
-                    .background {
-                        Circle()
-                            .fill(Color.secondary.opacity(0.12))
-                    }
+            Button(action: vm.toggleTimer) {
+                Label(
+                    vm.timerIsRunning ? "Stop" : "Start",
+                    systemImage: vm.timerIsRunning ? "stop.fill" : "play.fill"
+                )
+                .frame(maxWidth: .infinity)
             }
-            .buttonStyle(.plain)
-            .help("Quit Time Tracker")
-            .accessibilityLabel("Quit")
+            .buttonStyle(ProminentButtonStyle(
+                fill: vm.timerIsRunning ? .ink : .accent,
+                label: vm.timerIsRunning ? .appBackground : .onAccent,
+                height: 32
+            ))
         }
     }
 
-    private var todaySection: some View {
-        let todayStr = DateFormatter.isoDate.string(from: .now)
-        let todayHours = vm.entries
-            .filter { $0.dateString == todayStr && !$0.isOffDay }
-            .reduce(0.0) { $0 + $1.effectiveDurationHours }
-        let todayOffCredit = vm.entries
-            .filter { $0.dateString == todayStr && $0.isOffDay }
-            .reduce(0.0) { $0 + $1.effectiveDurationHours }
-        let todayHasOff = vm.entries.contains { $0.dateString == todayStr && $0.isOffDay }
-        let target = vm.settings.dailyTargetHours
-        let effectiveTarget = todayHasOff ? max(0, target - todayOffCredit) : target
-        let progress = effectiveTarget > 0 ? min(todayHours / effectiveTarget, 1.0) : 0
+    private var today: some View {
+        let status = vm.today
 
-        return VStack(alignment: .leading, spacing: 6) {
-            Text("Today")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-            HStack {
-                Text(HoursFormatter.duration(todayHours))
-                    .font(.system(.body, design: .rounded, weight: .semibold))
-                if todayHasOff && effectiveTarget < target {
-                    Text("/ \(HoursFormatter.rounded(effectiveTarget))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
-                } else {
-                    Text("/ \(HoursFormatter.rounded(target))")
-                        .font(.caption)
-                        .foregroundStyle(.tertiary)
+        return VStack(alignment: .leading, spacing: 7) {
+            HStack(alignment: .firstTextBaseline, spacing: 5) {
+                Text("Today")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color.inkSecondary)
+                Spacer()
+                HoursText(hours: status.workedHours, size: 13)
+                TargetText(hours: status.owedHours, size: 12)
+            }
+
+            GeometryReader { geometry in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.track)
+                    Capsule()
+                        .fill(status.progress >= 1 ? Color.positive : Color.workFill)
+                        .frame(width: max(status.workedHours > 0 ? 5 : 0, geometry.size.width * status.progress))
                 }
             }
-            ProgressView(value: progress)
-                .tint(todayHours >= effectiveTarget && effectiveTarget > 0 ? .balancePositive : .accentPurple)
+            .frame(height: 5)
+            .accessibilityHidden(true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var footer: some View {
+        HStack {
+            Button("Open Time Tracker") {
+                AppWindowController.openMainWindow()
+            }
+            .buttonStyle(QuietButtonStyle())
+
+            Spacer()
+
+            Button("Quit") {
+                NSApplication.shared.terminate(nil)
+            }
+            .buttonStyle(QuietButtonStyle(color: .inkSecondary))
         }
     }
 }
