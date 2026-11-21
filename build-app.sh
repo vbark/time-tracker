@@ -9,14 +9,25 @@ CONTENTS="$APP_DIR/Contents"
 MACOS="$CONTENTS/MacOS"
 RESOURCES="$CONTENTS/Resources"
 
+# SwiftUI's macros and actool ship with Xcode, not the Command Line Tools. If the
+# active developer directory is the Command Line Tools, build with Xcode instead
+# (for this script only; xcode-select is left alone).
+if [ -z "${DEVELOPER_DIR:-}" ] \
+    && [[ "$(xcode-select -p 2>/dev/null)" == *CommandLineTools* ]] \
+    && [ -d /Applications/Xcode.app/Contents/Developer ]; then
+    export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+    echo "Using Xcode toolchain at $DEVELOPER_DIR"
+fi
+
 echo "Building release binary..."
 swift build -c release
+BIN_DIR="$(swift build -c release --show-bin-path)"
 
 echo "Creating .app bundle..."
 rm -rf "$APP_DIR"
 mkdir -p "$MACOS" "$RESOURCES"
 
-cp .build/release/TimeTracker "$MACOS/TimeTracker"
+cp "$BIN_DIR/TimeTracker" "$MACOS/TimeTracker"
 
 ICON_SRC="Resources/Assets.xcassets/AppIcon.appiconset/time-tracker.png"
 if [ -f "$ICON_SRC" ]; then
@@ -64,9 +75,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundleIdentifier</key>
     <string>com.victor.timetracker</string>
     <key>CFBundleVersion</key>
-    <string>2</string>
+    <string>3</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.1.0</string>
+    <string>1.2.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
