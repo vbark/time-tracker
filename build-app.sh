@@ -75,9 +75,9 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
     <key>CFBundleIdentifier</key>
     <string>com.victor.timetracker</string>
     <key>CFBundleVersion</key>
-    <string>3</string>
+    <string>4</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.2.0</string>
+    <string>1.3.0</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleExecutable</key>
@@ -96,16 +96,10 @@ cat > "$CONTENTS/Info.plist" << 'PLIST'
 </plist>
 PLIST
 
-# Flush icon cache so macOS picks up the new icon
-echo "Flushing icon cache..."
-sudo rm -rf /Library/Caches/com.apple.iconservices.store 2>/dev/null || true
-killall Finder 2>/dev/null || true
-killall Dock 2>/dev/null || true
+# Sign last, so the signature covers the finished bundle. Ad hoc: no developer account needed.
+echo "Signing..."
+codesign --force --sign - --identifier com.victor.timetracker "$APP_DIR"
+codesign --verify --strict "$APP_DIR"
 
 echo "Done! App bundle at: $SCRIPT_DIR/$APP_DIR"
-echo ""
-echo "To install to Applications:"
-echo "  cp -R \"$SCRIPT_DIR/$APP_DIR\" /Applications/"
-echo ""
-echo "To launch now:"
-echo "  open \"$SCRIPT_DIR/$APP_DIR\""
+echo "To install it, follow \"Install to Applications\" in README.md."
