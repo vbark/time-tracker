@@ -73,6 +73,16 @@ enum LedgerCheck {
         precondition(close(ledger.balance(asOf: date(2026, 10, 1)), 0), "nothing before the first day")
         precondition(close(ledger.balance(asOf: date(2027, 1, 1)), 0.5))
 
+        // How far back a session can start. Monday has work 08:00-12:00 and 13:00-17:30.
+        let monday = date(2026, 11, 16)
+        precondition(ledger.earliestStart(on: monday, before: 1080) == 1050, "stops at the last session")
+        precondition(ledger.earliestStart(on: monday, before: 765) == 720, "later sessions do not matter")
+        precondition(ledger.earliestStart(on: monday, before: 800) == 800, "no room inside a session")
+        precondition(ledger.earliestStart(on: monday, before: 420) == 0, "midnight when nothing is before it")
+        precondition(ledger.earliestStart(on: date(2026, 11, 18), before: 600) == 0, "time off is no limit")
+        let overnight = Ledger(days: [day(date(2026, 11, 16), [work(1380, 60)])], dailyTarget: target, calendar: calendar)
+        precondition(overnight.earliestStart(on: date(2026, 11, 17), before: 480) == 60, "yesterday past midnight")
+
         // Week: Monday to Sunday, whichever day is asked for.
         let week = ledger.week(containing: date(2026, 11, 22))
         precondition(week.dates.first == date(2026, 11, 16) && week.dates.count == 7)

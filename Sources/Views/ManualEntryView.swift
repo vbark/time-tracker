@@ -58,13 +58,24 @@ struct EntryFields: View {
             Text(label)
                 .font(.system(size: 12))
                 .foregroundStyle(Color.inkSecondary)
-            DatePicker(label, selection: selection, displayedComponents: .hourAndMinute)
-                .datePickerStyle(.stepperField)
-                .labelsHidden()
-                // Entries are stored and listed as 24-hour HH:mm, so the picker is too.
-                .environment(\.locale, Locale(identifier: "en_GB"))
-                .environment(\.timeZone, .gmt)
+            TimePicker(label: label, selection: selection)
         }
+    }
+}
+
+/// Picks a time of day. The date is one from `DateFormatter.formTime`.
+struct TimePicker: View {
+    let label: String
+    @Binding var selection: Date
+    var range: ClosedRange<Date> = .distantPast ... .distantFuture
+
+    var body: some View {
+        DatePicker(label, selection: $selection, in: range, displayedComponents: .hourAndMinute)
+            .datePickerStyle(.stepperField)
+            .labelsHidden()
+            // Entries are stored and listed as 24-hour HH:mm, so the picker is too.
+            .environment(\.locale, Locale(identifier: "en_GB"))
+            .environment(\.timeZone, .gmt)
     }
 }
 

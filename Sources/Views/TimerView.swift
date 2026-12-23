@@ -14,7 +14,7 @@ struct TimerView: View {
                     .accessibilityLabel("Timer")
                     .accessibilityValue(vm.timerIsRunning ? vm.timerDisplay : "Stopped")
 
-                TimerStatusLine(vm: vm)
+                TimerStatusLine(vm: vm, canMoveStart: true)
             }
 
             Spacer(minLength: 8)
@@ -49,6 +49,8 @@ struct TimerView: View {
 /// One line under the timer: whether it runs, and what that means for today's target.
 struct TimerStatusLine: View {
     let vm: TimeTrackerViewModel
+    /// Lets the start time be clicked to move it back.
+    var canMoveStart = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -56,8 +58,12 @@ struct TimerStatusLine: View {
                 .fill(vm.timerIsRunning ? Color.positive : Color.inkTertiary.opacity(0.5))
                 .frame(width: 7, height: 7)
                 .accessibilityHidden(true)
-            Text(headline)
-                .foregroundStyle(Color.inkSecondary)
+            if canMoveStart, let range = vm.earlierTimerStarts {
+                MoveStartButton(vm: vm, title: headline, range: range)
+            } else {
+                Text(headline)
+                    .foregroundStyle(Color.inkSecondary)
+            }
             if let outlook {
                 Text(outlook)
                     .foregroundStyle(Color.ink)
@@ -91,6 +97,63 @@ struct TimerStatusLine: View {
         return today.remainingHours > 0
             ? "\(HoursFormatter.compact(today.remainingHours)) left today"
             : "Today's \(target) is done"
+    }
+}
+
+/// The running timer's start, which opens a small form for moving it back.
+private struct MoveStartButton: View {
+    let vm: TimeTrackerViewModel
+    let title: String
+    let range: ClosedRange<Int>
+
+    @State private var isOpen = false
+    @State private var picked = Date.now
+
+    var body: some View {
+        Button {
+            picked = Self.date(range.upperBound)
+            isOpen = true
+        } label: {
+            HStack(spacing: 3) {
+                Text(title)
+                Image(systemName: "pencil")
+                    .font(.system(size: 10, weight: .medium))
+            }
+            .foregroundStyle(Color.inkSecondary)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .help("Began earlier? Move the start back")
+        .accessibilityLabel("\(title). Move the start back")
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) { form }
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("Started at")
+                    .font(.system(size: 12))
+                TimePicker(label: "Started at", selection: $picked, range: Self.date(range.lowerBound)...Self.date(range.upperBound))
+                Button("Move start") {
+                    if let minute = ClockFormat.minutes(from: DateFormatter.formTime.string(from: picked)) {
+                        vm.moveTimerStart(toMinute: minute)
+                    }
+                    isOpen = false
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(picked >= Self.date(range.upperBound))
+            }
+            if range.lowerBound > 0 {
+                Text("Not before \(ClockFormat.string(minutes: range.lowerBound)), when the previous entry ends.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.inkSecondary)
+            }
+        }
+        .padding(14)
+    }
+
+    private static func date(_ minute: Int) -> Date {
+        DateFormatter.formTime.date(from: ClockFormat.string(minutes: minute)) ?? .now
     }
 }
 

@@ -164,29 +164,40 @@ final class TimeTrackerViewModel {
     static let backdateOptions = [5, 10]
 
     /// Starts the timer, `minutesAgo` minutes in the past when given.
-    /// The start never goes back past midnight or into a session already logged today.
+    /// The start never goes back past midnight or into work already logged today.
     func startTimer(minutesAgo: Int = 0) {
         guard !timerIsRunning else { return }
         let now = Date.now
-        let start = max(now.addingTimeInterval(-Double(minutesAgo) * 60), earliestTimerStart(at: now))
+        let limit = ledger.earliestStart(on: now, before: ClockFormat.minutes(from: now))
         timerIsRunning = true
-        timerStartTime = start
-        timerElapsed = now.timeIntervalSince(start)
-        timerStore.save(startTime: start)
+        setTimerStart(max(now.addingTimeInterval(-Double(minutesAgo) * 60), time(limit, on: now)))
         startTimerTick()
     }
 
-    /// Midnight, or the end of today's latest session that has already ended.
-    private func earliestTimerStart(at now: Date) -> Date {
-        let calendar = ledger.calendar
-        let midnight = calendar.startOfDay(for: now)
-        let nowMinute = ClockFormat.minutes(from: now)
-        let lastEnd = ledger.day(on: now)?.sessions
-            .map(\.endMinute)
-            .filter { $0 <= nowMinute }
-            .max()
-        guard let lastEnd else { return midnight }
-        return calendar.date(byAdding: .minute, value: lastEnd, to: midnight) ?? midnight
+    /// The minutes of today the running timer's start can be moved back to, up to where it is
+    /// now. Nil when there is no room, or when the timer has run past midnight.
+    var earlierTimerStarts: ClosedRange<Int>? {
+        guard let start = timerStartTime, ledger.calendar.isDate(start, inSameDayAs: .now) else { return nil }
+        let minute = ClockFormat.minutes(from: start)
+        let limit = ledger.earliestStart(on: start, before: minute)
+        return limit < minute ? limit...minute : nil
+    }
+
+    /// Moves the running timer's start back, for when work began before pressing Start.
+    func moveTimerStart(toMinute minute: Int) {
+        guard let start = timerStartTime, let range = earlierTimerStarts,
+              range.contains(minute), minute < range.upperBound else { return }
+        setTimerStart(time(minute, on: start))
+    }
+
+    private func setTimerStart(_ start: Date) {
+        timerStartTime = start
+        timerElapsed = Date.now.timeIntervalSince(start)
+        timerStore.save(startTime: start)
+    }
+
+    private func time(_ minute: Int, on date: Date) -> Date {
+        ledger.calendar.date(bySettingHour: minute / 60, minute: minute % 60, second: 0, of: date) ?? date
     }
 
     func stopTimer() {

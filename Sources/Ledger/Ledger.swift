@@ -157,6 +157,15 @@ public struct Ledger: Sendable {
         return index > 0 ? balanceHistory[index - 1].balance : 0
     }
 
+    /// How far back a session starting at `minute` on `date` could reach without going past
+    /// midnight or into work already logged. Time off is no limit: work done during it counts.
+    public func earliestStart(on date: Date, before minute: Int) -> Int {
+        let yesterday = calendar.date(byAdding: .day, value: -1, to: date).flatMap { day(on: $0) }
+        let overnight = yesterday?.workSessions.map { $0.endMinute - 1440 } ?? []
+        let earlier = day(on: date)?.workSessions.filter { $0.startMinute < minute }.map(\.endMinute) ?? []
+        return min(minute, max(0, (overnight + earlier).max() ?? 0))
+    }
+
     // MARK: - Periods
 
     /// The Monday-to-Sunday week that contains `date`.
