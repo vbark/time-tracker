@@ -16,10 +16,7 @@ let package = Package(
             name: "TimeTracker",
             dependencies: ["TimeTrackerLedger"],
             path: "Sources",
-            exclude: ["Ledger"],
-            resources: [
-                .copy("../Resources/Assets.xcassets")
-            ]
+            exclude: ["Ledger"]
         ),
         .executableTarget(
             name: "LedgerCheck",
