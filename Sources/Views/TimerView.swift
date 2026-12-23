@@ -3,7 +3,6 @@ import SwiftUI
 /// The live timer: elapsed time, what it means for today, and the one button.
 struct TimerView: View {
     let vm: TimeTrackerViewModel
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
@@ -12,8 +11,6 @@ struct TimerView: View {
                     .font(.rounded(44, .medium))
                     .monospacedDigit()
                     .foregroundStyle(vm.timerIsRunning ? Color.ink : Color.inkTertiary)
-                    .contentTransition(.numericText())
-                    .animation(reduceMotion ? nil : .easeInOut(duration: 0.15), value: vm.timerDisplay)
                     .accessibilityLabel("Timer")
                     .accessibilityValue(vm.timerIsRunning ? vm.timerDisplay : "Stopped")
 
