@@ -11,9 +11,6 @@ final class AppSettings {
 
     @ObservationIgnored @AppStorage var dailyTargetHours: Double
     @ObservationIgnored @AppStorage var csvFilePath: String
-    @ObservationIgnored @AppStorage("showMenuBarExtra") var showMenuBarExtra: Bool = true
-
-    var weeklyTargetHours: Double { dailyTargetHours * 5 }
 
     init(sandboxDirectory: URL?, defaults: UserDefaults) {
         self.sandboxDirectory = sandboxDirectory
