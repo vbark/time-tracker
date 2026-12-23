@@ -8,7 +8,7 @@ struct EntryDraft: Equatable {
     var isOffDay: Bool
 
     init(startTime: String = "09:00", endTime: String = "17:00", note: String = "", isOffDay: Bool = false) {
-        let formatter = DateFormatter.hourMinute
+        let formatter = DateFormatter.formTime
         start = formatter.date(from: startTime) ?? formatter.date(from: "09:00") ?? .now
         end = formatter.date(from: endTime) ?? formatter.date(from: "17:00") ?? .now
         self.note = note
@@ -19,8 +19,8 @@ struct EntryDraft: Equatable {
         self.init(startTime: entry.startTime, endTime: entry.endTime, note: entry.note, isOffDay: entry.isOffDay)
     }
 
-    var startTime: String { DateFormatter.hourMinute.string(from: start) }
-    var endTime: String { DateFormatter.hourMinute.string(from: end) }
+    var startTime: String { DateFormatter.formTime.string(from: start) }
+    var endTime: String { DateFormatter.formTime.string(from: end) }
 }
 
 /// Start, end, note and the time-off switch. Times are picked, so they are always valid.
@@ -63,6 +63,7 @@ struct EntryFields: View {
                 .labelsHidden()
                 // Entries are stored and listed as 24-hour HH:mm, so the picker is too.
                 .environment(\.locale, Locale(identifier: "en_GB"))
+                .environment(\.timeZone, .gmt)
         }
     }
 }

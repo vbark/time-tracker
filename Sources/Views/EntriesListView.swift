@@ -275,8 +275,9 @@ private struct EditEntrySheet: View {
         updated.note = draft.note.trimmingCharacters(in: .whitespacesAndNewlines)
         updated.isOffDay = draft.isOffDay
 
-        let timesChanged = updated.startTime != entry.startTime || updated.endTime != entry.endTime
-        if timesChanged || updated.isOffDay != entry.isOffDay {
+        // A timer session can be longer than its clock times say, so its length is only
+        // worked out again when a time was changed.
+        if updated.startTime != entry.startTime || updated.endTime != entry.endTime {
             updated.duration = TimeEntry.calculateDuration(
                 start: updated.startTime,
                 end: updated.endTime,

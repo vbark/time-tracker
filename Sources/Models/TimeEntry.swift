@@ -4,7 +4,9 @@ import Foundation
 /// CSV columns: date, start_time, end_time, duration, is_off_day, is_overtime_taken, note
 struct TimeEntry: Identifiable, Codable, Equatable, Hashable {
     let id: UUID
-    var date: Date
+    /// The calendar day as "yyyy-MM-dd". Kept as text because a day is not a moment: midnight
+    /// here is still the day before in a time zone further west.
+    var dateString: String
     var startTime: String          // "HH:mm" format
     var endTime: String            // "HH:mm" format
     var duration: String           // "HH:mm" computed duration
@@ -23,13 +25,35 @@ struct TimeEntry: Identifiable, Codable, Equatable, Hashable {
         note: String = ""
     ) {
         self.id = id
-        self.date = date
+        self.dateString = DateFormatter.isoDate.string(from: date)
         self.startTime = startTime
         self.endTime = endTime
         self.duration = duration ?? Self.calculateDuration(start: startTime, end: endTime, isOffDay: isOffDay)
         self.isOffDay = isOffDay
         self.isOvertimeTaken = isOvertimeTaken
         self.note = note
+    }
+
+    /// A timer session. Its length is the time that passed, which the clock times alone
+    /// cannot tell when the clocks change, the Mac changes time zone, or a day goes by.
+    init(timerFrom start: Date, to end: Date) {
+        let minutes = max(0, Self.wholeMinutes(end) - Self.wholeMinutes(start))
+        self.init(
+            date: start,
+            startTime: DateFormatter.hourMinute.string(from: start),
+            endTime: DateFormatter.hourMinute.string(from: end),
+            duration: String(format: "%02d:%02d", minutes / 60, minutes % 60),
+            note: "Timer session"
+        )
+    }
+
+    private static func wholeMinutes(_ date: Date) -> Int {
+        Int((date.timeIntervalSince1970 / 60).rounded(.down))
+    }
+
+    /// Start of the entry's day in the current time zone.
+    var date: Date {
+        DateFormatter.isoDate.date(from: dateString) ?? .distantPast
     }
 
     // MARK: - Duration Calculation
@@ -73,10 +97,5 @@ struct TimeEntry: Identifiable, Codable, Equatable, Hashable {
         let hours = h + m / 60.0
         // "nan" and "1e99" also parse as numbers, and cannot be shown as hours.
         return (0..<10_000).contains(hours) ? hours : 0
-    }
-
-    /// Date formatted as "YYYY-MM-dd" for CSV and grouping
-    var dateString: String {
-        DateFormatter.isoDate.string(from: date)
     }
 }

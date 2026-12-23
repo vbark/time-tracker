@@ -66,6 +66,7 @@ final class TimeTrackerViewModel {
     /// the system clock, so "now" and "today" keep moving while the timer is stopped.
     private(set) var now = Date.now
     private var clockTask: Task<Void, Never>?
+    private var timeZoneTask: Task<Void, Never>?
 
     // MARK: - Derived State
 
@@ -74,6 +75,7 @@ final class TimeTrackerViewModel {
 
     /// The selected day's entries, earliest first.
     private(set) var selectedDayEntries: [TimeEntry] = []
+    private var selectedDateString = ""
     /// The selected day's sums; nil when nothing is logged on it.
     private(set) var selectedDay: DayLog?
     /// The week and month around the selected date.
@@ -96,6 +98,7 @@ final class TimeTrackerViewModel {
         loadData()
         restoreTimer()
         startClock()
+        followTimeZone()
     }
 
     private func startClock() {
@@ -107,6 +110,23 @@ final class TimeTrackerViewModel {
                 self.now = .now
             }
         }
+    }
+
+    private func followTimeZone() {
+        timeZoneTask = Task { [weak self] in
+            for await _ in NotificationCenter.default.notifications(named: .NSSystemTimeZoneDidChange).map({ _ in }) {
+                self?.timeZoneChanged()
+            }
+        }
+    }
+
+    /// Keeps the selected calendar day, and works out again when each day starts.
+    func timeZoneChanged() {
+        now = .now
+        if let date = DateFormatter.isoDate.date(from: selectedDateString) {
+            selectedDate = date
+        }
+        rebuildLedger()
     }
 
     // MARK: - Data Loading
@@ -172,17 +192,8 @@ final class TimeTrackerViewModel {
     func stopTimer() {
         guard let start = timerStartTime else { return }
 
-        let end = Date.now
-        let entry = TimeEntry(
-            date: start,
-            startTime: DateFormatter.hourMinute.string(from: start),
-            endTime: DateFormatter.hourMinute.string(from: end),
-            isOffDay: false,
-            note: "Timer session"
-        )
-
         // If the session cannot be saved, keep the timer running rather than lose it.
-        guard addEntry(entry) else { return }
+        guard addEntry(TimeEntry(timerFrom: start, to: .now)) else { return }
 
         timerIsRunning = false
         timerTask?.cancel()
@@ -399,9 +410,9 @@ final class TimeTrackerViewModel {
     }
 
     private func updateSelection() {
-        let key = DateFormatter.isoDate.string(from: selectedDate)
+        selectedDateString = DateFormatter.isoDate.string(from: selectedDate)
         selectedDayEntries = entries
-            .filter { $0.dateString == key }
+            .filter { $0.dateString == selectedDateString }
             .sorted { ($0.session?.startMinute ?? 0) < ($1.session?.startMinute ?? 0) }
         selectedDay = ledger.day(on: selectedDate)
         week = ledger.week(containing: selectedDate)

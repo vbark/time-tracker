@@ -20,6 +20,16 @@ extension DateFormatter {
         return f
     }()
 
+    /// "HH:mm" for the time pickers in the entry form, which show GMT too. The picked time
+    /// stays the same if the Mac changes time zone while a form is open.
+    static let formTime: DateFormatter = {
+        let f = DateFormatter()
+        f.dateFormat = "HH:mm"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = .gmt
+        return f
+    }()
+
     /// "EEEE, MMMM d, yyyy" for the plain-text export
     static let fullDate: DateFormatter = {
         let f = DateFormatter()
