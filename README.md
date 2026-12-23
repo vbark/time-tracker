@@ -14,14 +14,14 @@ Screenshots use generated sample data.
 
 | Area | What it does |
 |------|----------------|
-| **Timer** | Start/stop with live elapsed time, and the time today's target will be reached. Survives app restarts: the original start time is stored in UserDefaults. |
+| **Timer** | Start/stop with live elapsed time, and the time today's target will be reached. Forgot to start? Start it 5 or 10 minutes ago, or click "Since 08:33" while it runs to pick an earlier start. Survives app restarts: the original start time is stored in UserDefaults. |
 | **Day view** | The selected day's hours against its target, with every session drawn on an hour axis. The running timer shows as it grows. |
 | **Manual entry** | Add entries with start/end time pickers, optional note, and a time-off toggle on the selected calendar date. |
 | **Entry list** | Time range, note, and duration. Double-click to edit, hover for edit and delete buttons, or right-click. |
 | **Calendar** | Month view with ISO week numbers. Each logged day carries a small meter of how much of its target was worked; time off is grey. |
 | **Statistics** | The selected week as a timesheet, the selected month as daily columns, the running balance since the first entry, and a typical week. |
 | **Menu bar** | Always-visible icon with popover: timer, quick start/stop, today's progress, and overall balance. |
-| **iCloud Drive** | CSV in iCloud Drive with automatic sync. Local backup as fallback. Path configurable in Settings. |
+| **iCloud Drive** | CSV in iCloud Drive with automatic sync. Local backup as fallback, and a dated copy for each day the log changed. Path configurable in Settings. |
 | **Appearance** | Catppuccin Latte in light mode and Mocha in dark mode, following the system setting. |
 
 ## Keyboard shortcuts
@@ -48,8 +48,8 @@ Backward-compatible with the original Python time-tracker. Drop in an existing `
 | `date` | `YYYY-MM-DD` | Entry date |
 | `start_time` | `HH:MM` | Work start (24h) |
 | `end_time` | `HH:MM` | Work end (24h) |
-| `duration` | `HH:MM` | Calculated duration (`00:00` on off days) |
-| `is_off_day` | `true` / `false` | Off days do not affect balance |
+| `duration` | `HH:MM` | Length of the entry. For a timer session it is the time that passed, which can be more than 24 hours. `00:00` in older files means end minus start. |
+| `is_off_day` | `true` / `false` | Time off. Its hours come off the day's target, and the day never counts as negative |
 | `is_overtime_taken` | `true` / `false` | Reserved for future use |
 | `note` | Free text | Optional note |
 
@@ -68,20 +68,27 @@ date,start_time,end_time,duration,is_off_day,is_overtime_taken,note
 |----------|------|---------|
 | **Primary (iCloud)** | `~/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv` | Syncs via iCloud Drive |
 | **Backup (local)** | `~/Library/Application Support/TimeTracker/time_log_backup.csv` | Offline fallback and crash recovery |
+| **History (local)** | `~/Library/Application Support/TimeTracker/history/` | Dated copies of the log, see below |
 | **Timer state** | UserDefaults | Running timer survives restarts |
 | **Settings** | UserDefaults | Daily target hours, storage path, preferences |
 
-**Dual-storage:** Every save writes to primary and backup. On load, the newer file wins. If the backup is used and it differs from the primary (or the primary is missing), a warning appears in the sidebar and in Settings.
+**Dual-storage:** Every save writes to primary and backup. On load, the newer file wins, but a file without entries never wins over one that has some. If the backup is used and it differs from the primary (or the primary is missing), a warning appears in the sidebar and in Settings.
 
 **When a file cannot be read:** the other file is used instead, with a warning. If neither can be read, the app shows an empty log and refuses to save, so the files on disk are not replaced. A timer that cannot be saved keeps running until it can.
 
-**Custom path:** Open Settings (`⌘,`) to point the primary file anywhere (another iCloud folder, Dropbox, or a local path). The backup always stays in Application Support.
+A file counts as unreadable when any row could not be written back unchanged, for example a row cut short or a date that is not a date. No row is ever skipped.
+
+**When the log changed outside the app:** the app compares the file with what it last read before every save. If another program or another Mac changed it, nothing is saved and a warning with a **Reload** button appears. The entry form stays open and the timer keeps running; reload, then try again. One limit: a program that writes to the file without macOS file coordination, in the very moment the app saves, can still be missed.
+
+**History:** before the first change of each day, the log is copied to `history/time_log_YYYY-MM-DD.csv`. The last 60 are kept. A file that is damaged or holds a different log is copied to `history/replaced_…csv` before it is replaced; those are never removed. To restore one, quit the app and copy it over **both** the primary file and the backup, so that neither wins over the other.
+
+**Custom path:** Open Settings (`⌘,`) to point the primary file anywhere (another iCloud folder, Dropbox, or a local path). The chosen file is used as it is, whatever its date, and a file that is not a time log is refused. The backup always stays in Application Support.
 
 ## Timer persistence
 
 1. **On start** — Original start time is saved to UserDefaults immediately.
 2. **On restart** — App resumes counting from the saved start time; no elapsed time is lost.
-3. **On stop** — A time entry is created with the original start and current end time; UserDefaults is cleared.
+3. **On stop** — A time entry is created with the original start and current end time; UserDefaults is cleared. If the entry cannot be saved, the timer keeps running.
 
 ## Statistics
 
@@ -122,8 +129,8 @@ TimeTrackerApp (@main)
 
 - **`@Observable` ViewModel** — Single source of truth on `@MainActor`. It maps entries to a `Ledger` whenever they change; views read days, weeks, months and totals out of it.
 - **`TimeTrackerLedger`** — A small library target with no UI: per-day balance rules, period sums, the running balance, and weekday profiles. Covered by `LedgerCheck`.
-- **CSVService** — Stateless read/write; supports legacy files without a `note` column; handles quoted commas.
-- **StorageService** — Dual-file writes, newest-on-load, status and warnings.
+- **CSVService** — Stateless read/write; supports legacy files without a `note` column; refuses what it could not write back.
+- **StorageService** — Dual-file writes, newest-on-load, outside changes, history, status and warnings.
 - **TimerPersistenceService** — UserDefaults timer state, recovered on launch.
 - **Theme** — `Color+Theme.swift` names colours by role (ink, accent, work, time off, positive, negative). Figures are set in SF Rounded through `HoursText`.
 
@@ -138,10 +145,46 @@ open "build/Time Tracker.app"
 
 ### Install to Applications
 
+Stop the timer first. The first lines keep the app and the log as they are now, so you can go back.
+
 ```bash
+osascript -e 'quit app "Time Tracker"'
+KEEP="$HOME/Library/Application Support/TimeTracker/rollback-$(date +%F-%H%M)"
+mkdir -p "$KEEP"
+cp -p "$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv" "$KEEP/time_log.csv"
+cp -p "$HOME/Library/Application Support/TimeTracker/time_log_backup.csv" "$KEEP/"
+mv "/Applications/Time Tracker.app" "$KEEP/"
+
 cp -R "build/Time Tracker.app" /Applications/
 open "/Applications/Time Tracker.app"
 ```
+
+With a custom path in Settings, copy that file instead of the one in iCloud Drive.
+
+### Go back to an earlier version
+
+1. Stop the timer and quit the app.
+2. Copy the current log and backup somewhere safe, as above. They hold everything logged since the update.
+3. Going back to 1.2.0 or older? Those versions damage notes that contain quotes, line breaks or outer spaces. This lists such fields and changes nothing:
+
+   ```bash
+   python3 - "$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv" \
+       "$HOME/Library/Application Support/TimeTracker/time_log_backup.csv" <<'PY'
+   import csv, sys
+   for path in sys.argv[1:]:
+       with open(path, newline="", encoding="utf-8-sig") as file:
+           for row in csv.reader(file):
+               for field in row:
+                   if '"' in field or "\n" in field or "\r" in field or field != field.strip():
+                       print(path, row)
+   print("check done")
+   PY
+   ```
+
+   If it prints any rows, edit those notes in the current version first.
+4. Move the current app out of `/Applications` and the kept one back in, then open it.
+
+The log itself does not need to be restored; its format is the same. If it is wrong, restore the primary and the backup together.
 
 ### Development
 
@@ -156,13 +199,13 @@ A development build reads and writes the same time log as the installed app. To 
 TIMETRACKER_DATA_DIR=/tmp/timetracker-dev swift run TimeTracker
 ```
 
-With `TIMETRACKER_DATA_DIR` set, both the primary file and the backup live in that folder and the real log is never touched.
+With `TIMETRACKER_DATA_DIR` set, the primary file, the backup and the history live in that folder, and the daily target and the running timer are kept apart from the real ones.
 
 ### Checks
 
 ```bash
-swift run LedgerCheck
-swift run WindowFramePolicyCheck
+swift test               # storage, CSV, dates and the timer
+swift run LedgerCheck    # balance and statistics
 ```
 
 ### Requirements
@@ -223,16 +266,13 @@ Tracked time data is preserved across reinstalls.
 │   │   ├── StorageService.swift
 │   │   ├── TimerPersistenceService.swift
 │   │   └── LaunchAtLoginService.swift
-│   ├── Utilities/
-│   │   ├── DateFormatting.swift
-│   │   ├── Color+Theme.swift
-│   │   └── AppWindowController.swift
-│   └── Windowing/                 TimeTrackerWindowing library
-│       └── WindowFramePolicy.swift
+│   └── Utilities/
+│       ├── DateFormatting.swift
+│       ├── Color+Theme.swift
+│       └── AppWindowController.swift
 ├── Tests/
 │   ├── LedgerCheck/
-│   └── WindowFramePolicyCheck/
+│   └── TimeTrackerTests/
 └── Resources/
-    ├── Assets.xcassets/
-    └── Info.plist
+    └── Assets.xcassets/
 ```

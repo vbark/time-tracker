@@ -1,5 +1,33 @@
 # Update notes
 
+To install or go back to an earlier version, see the README.
+
+## 2026-12-23 — Safer time log (1.3.0)
+
+### Your time log
+
+- Moving to another time zone while the app runs no longer shifts entries to the day before.
+- A damaged or half-synced file can no longer replace a good one. Rows that cannot be read are never dropped.
+- Changes made to the file outside the app are not overwritten. The app asks you to reload instead.
+- A copy of the log is kept for each day it changed, for the last 60 of them, in `~/Library/Application Support/TimeTracker/history`.
+- Quotes and line breaks in notes survive a save.
+- Choosing another file in Settings always uses that file, even when the backup is newer.
+- A timer session has its real length when the clocks change or when it ran for more than a day.
+- If an edit cannot be saved, the form stays open and says why. Warnings also show in the menu bar.
+
+### Everyday use
+
+- Click "Since 08:33" while the timer runs to move its start back.
+- The timer uses about 4% of a CPU core instead of about 23%.
+- The window opens at the size it was left at.
+- The app moves on to the new day by itself, unless you picked another day.
+- The −5m and −10m buttons can now reach back into time off, since work done during time off counts.
+
+### For development
+
+- `build-app.sh` signs the app and no longer clears the icon cache or restarts Finder and the Dock.
+- `swift test` covers storage, dates and the timer.
+
 ## 2026-11-21 — Statistics redesign and UI refresh (1.2.0)
 
 ### Statistics
