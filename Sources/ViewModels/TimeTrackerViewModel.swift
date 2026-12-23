@@ -56,8 +56,14 @@ final class TimeTrackerViewModel {
     // MARK: - Calendar / Selection
 
     var selectedDate: Date = .now {
-        didSet { updateSelection() }
+        didSet {
+            followsToday = isToday(selectedDate)
+            updateSelection()
+        }
     }
+    /// Whether today was selected, so the selection moves on with the date. The app runs for
+    /// days, and an entry added in the morning must not land on yesterday.
+    private var followsToday = true
 
     /// Whether the add-entry form is open in the timer pane.
     var isAddingEntry = false
@@ -107,8 +113,15 @@ final class TimeTrackerViewModel {
                 let untilNextMinute = 60 - Calendar.current.component(.second, from: .now)
                 try? await Task.sleep(for: .seconds(untilNextMinute))
                 guard let self else { break }
-                self.now = .now
+                self.clockTicked(at: .now)
             }
+        }
+    }
+
+    func clockTicked(at date: Date) {
+        now = date
+        if followsToday, !isAddingEntry, !isToday(selectedDate) {
+            selectedDate = date
         }
     }
 
@@ -347,7 +360,8 @@ final class TimeTrackerViewModel {
     // MARK: - Navigation
 
     func goToToday() {
-        selectedDate = .now
+        now = .now
+        selectedDate = now
     }
 
     func previousMonth() {

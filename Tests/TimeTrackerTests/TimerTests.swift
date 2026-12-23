@@ -36,4 +36,29 @@ struct TimerTests {
             #expect(TimeTrackerViewModel(settings: box.settings).earlierTimerStarts == nil)
         }
     }
+
+    // MARK: Following today
+
+    @Test func theSelectionFollowsTodayIntoANewDay() throws {
+        try withSandbox { box in
+            let vm = TimeTrackerViewModel(settings: box.settings)
+            let later = Date.now.addingTimeInterval(3 * 86_400)
+            vm.isAddingEntry = true
+            vm.clockTicked(at: later)
+            #expect(!vm.selectedDateIsToday, "not while an entry is being typed")
+            vm.isAddingEntry = false
+            vm.clockTicked(at: later)
+            #expect(vm.selectedDateIsToday)
+        }
+    }
+
+    @Test func aChosenDayStaysSelected() throws {
+        try withSandbox { box in
+            let vm = TimeTrackerViewModel(settings: box.settings)
+            let chosen = Date.now.addingTimeInterval(-5 * 86_400)
+            vm.selectedDate = chosen
+            vm.clockTicked(at: .now.addingTimeInterval(86_400))
+            #expect(vm.selectedDate == chosen)
+        }
+    }
 }
