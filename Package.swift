@@ -9,26 +9,17 @@ let package = Package(
     ],
     targets: [
         .target(
-            name: "TimeTrackerWindowing",
-            path: "Sources/Windowing"
-        ),
-        .target(
             name: "TimeTrackerLedger",
             path: "Sources/Ledger"
         ),
         .executableTarget(
             name: "TimeTracker",
-            dependencies: ["TimeTrackerWindowing", "TimeTrackerLedger"],
+            dependencies: ["TimeTrackerLedger"],
             path: "Sources",
-            exclude: ["Windowing", "Ledger"],
+            exclude: ["Ledger"],
             resources: [
                 .copy("../Resources/Assets.xcassets")
             ]
-        ),
-        .executableTarget(
-            name: "WindowFramePolicyCheck",
-            dependencies: ["TimeTrackerWindowing"],
-            path: "Tests/WindowFramePolicyCheck"
         ),
         .executableTarget(
             name: "LedgerCheck",

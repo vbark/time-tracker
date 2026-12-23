@@ -1,6 +1,5 @@
 import AppKit
 import SwiftUI
-import TimeTrackerWindowing
 
 extension Notification.Name {
     static let requestOpenMainWindow = Notification.Name("TimeTracker.requestOpenMainWindow")
@@ -12,7 +11,7 @@ enum AppWindowID {
 
 @MainActor
 enum AppWindowController {
-    /// Default launch size (780×560 content, ~30% shorter than prior 800pt height).
+    /// Size on the very first launch. After that macOS restores the size it was left at.
     static let defaultSize = NSSize(width: 780, height: 560)
 
     static func openMainWindow() {
@@ -51,31 +50,4 @@ enum AppWindowController {
         window.isMovableByWindowBackground = true
         window.isReleasedWhenClosed = false
     }
-
-    static func configureMainWindow(_ window: NSWindow) {
-        configureWindowChrome(window)
-        applyDefaultFrameIfNeeded(to: window)
-    }
-
-    /// Launch size only. Must not run from SwiftUI `updateNSView` on every pass.
-    static func applyDefaultFrameIfNeeded(to window: NSWindow) {
-        let id = ObjectIdentifier(window)
-        guard !windowsWithAppliedDefaultFrame.contains(id) else { return }
-
-        var policy = OnceWindowFramePolicy(
-            policy: WindowFramePolicy(
-                defaultSize: CGSize(width: defaultSize.width, height: defaultSize.height)
-            )
-        )
-        guard let size = policy.proposedContentSize(forContentLayoutSize: window.contentLayoutRect.size) else {
-            windowsWithAppliedDefaultFrame.insert(id)
-            return
-        }
-
-        window.setContentSize(NSSize(width: size.width, height: size.height))
-        window.center()
-        windowsWithAppliedDefaultFrame.insert(id)
-    }
-
-    private static var windowsWithAppliedDefaultFrame = Set<ObjectIdentifier>()
 }

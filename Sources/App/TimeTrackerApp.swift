@@ -9,7 +9,7 @@ struct TimeTrackerApp: App {
     var body: some Scene {
         Window("Time Tracker", id: AppWindowID.main) {
             MainView(vm: vm)
-                .timeTrackerWindowStyle(applyDefaultSize: true)
+                .background(WindowConfigurator())
                 .tint(Color.accent)
         }
         .defaultSize(
@@ -36,7 +36,7 @@ struct TimeTrackerApp: App {
 
         Settings {
             StorageSettingsView(vm: vm)
-                .timeTrackerWindowStyle(applyDefaultSize: false)
+                .background(WindowConfigurator())
                 .tint(Color.accent)
         }
     }
@@ -97,49 +97,24 @@ struct TimeTrackerApp: App {
     }
 }
 
-private extension View {
-    func timeTrackerWindowStyle(applyDefaultSize: Bool) -> some View {
-        background(WindowConfigurator(applyDefaultSize: applyDefaultSize))
-    }
-}
-
-/// Applies window chrome without driving a SwiftUI layout loop.
-/// Default size is applied once in `viewDidMoveToWindow`, never from a
-/// repeating `updateNSView` → `setContentSize` cycle.
+/// Applies window chrome. It never sets the window's size: doing that from a SwiftUI update
+/// resizes in a loop, and undoes the size the window was left at.
 private struct WindowConfigurator: NSViewRepresentable {
-    var applyDefaultSize: Bool
-
-    func makeNSView(context: Context) -> WindowConfigNSView {
-        let view = WindowConfigNSView()
-        view.applyDefaultSize = applyDefaultSize
-        return view
-    }
+    func makeNSView(context: Context) -> WindowConfigNSView { WindowConfigNSView() }
 
     func updateNSView(_ nsView: WindowConfigNSView, context: Context) {
-        nsView.applyDefaultSize = applyDefaultSize
         nsView.applyChromeIfPossible()
     }
 }
 
 private final class WindowConfigNSView: NSView {
-    var applyDefaultSize = false
-    private var didApplyDefaultSize = false
-
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         applyChromeIfPossible()
-        applyDefaultSizeIfNeeded()
     }
 
     func applyChromeIfPossible() {
         guard let window else { return }
         AppWindowController.configureWindowChrome(window)
-        applyDefaultSizeIfNeeded()
-    }
-
-    private func applyDefaultSizeIfNeeded() {
-        guard applyDefaultSize, !didApplyDefaultSize, let window else { return }
-        AppWindowController.applyDefaultFrameIfNeeded(to: window)
-        didApplyDefaultSize = true
     }
 }
