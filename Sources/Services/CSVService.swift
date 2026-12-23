@@ -1,99 +1,146 @@
 import Foundation
 
-/// Reads and writes TimeEntry arrays to CSV files, maintaining backward compatibility
-/// with the Python app's format: date,start_time,end_time,duration,is_off_day,is_overtime_taken,note
+enum CSVError: LocalizedError, Equatable {
+    case notATimeLog
+    case brokenQuotes(row: Int)
+    case unreadableRow(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .notATimeLog: "it is not a time log"
+        case .brokenQuotes(let row): "the quotes in row \(row) do not match up"
+        case .unreadableRow(let row): "row \(row) is not a valid entry"
+        }
+    }
+}
+
+/// Reads and writes TimeEntry arrays as CSV, compatible with the Python app's format.
+///
+/// Reading is strict about anything that would be lost when the log is written back: a row
+/// that cannot be kept is an error, never skipped. Times are kept as they are written.
 enum CSVService {
-    private static let header = "date,start_time,end_time,duration,is_off_day,is_overtime_taken,note"
+    private static let columns = [
+        "date", "start_time", "end_time", "duration", "is_off_day", "is_overtime_taken", "note",
+    ]
+    /// The oldest files end after `is_off_day`.
+    private static let requiredColumns = 5
 
     // MARK: - Reading
 
-    /// Parse a CSV file into TimeEntry array. Handles legacy files missing the "note" column.
-    static func readEntries(from url: URL) throws -> [TimeEntry] {
-        let content = try String(contentsOf: url, encoding: .utf8)
-        let lines = content.components(separatedBy: .newlines).filter { !$0.isEmpty }
-        guard lines.count > 1 else { return [] }
+    static func parse(_ data: Data) throws -> [TimeEntry] {
+        guard var text = String(data: data, encoding: .utf8) else { throw CSVError.notATimeLog }
+        if text.unicodeScalars.first == "\u{FEFF}" { text.unicodeScalars.removeFirst() }
 
-        let headerLine = lines[0]
-        let hasNoteColumn = headerLine.contains("note")
+        let rows = try records(in: text)
+        guard let header = rows.first?.map({ $0.lowercased() }),
+              header.count >= requiredColumns,
+              header == Array(columns.prefix(header.count)) else { throw CSVError.notATimeLog }
 
-        return lines.dropFirst().compactMap { line -> TimeEntry? in
-            let fields = parseCSVLine(line)
-            guard fields.count >= 5 else { return nil }
-
-            let dateStr = fields[0]
-            guard let date = DateFormatter.isoDate.date(from: dateStr) else { return nil }
-
-            let startTime = fields[1]
-            let endTime = fields[2]
-            let duration = fields[3]
-            let isOffDay = fields[4].lowercased() == "true"
-            let isOvertimeTaken = fields.count > 5 ? fields[5].lowercased() == "true" : false
-            let note = hasNoteColumn && fields.count > 6 ? fields[6] : ""
-
-            return TimeEntry(
-                date: date,
-                startTime: startTime,
-                endTime: endTime,
-                duration: duration,
-                isOffDay: isOffDay,
-                isOvertimeTaken: isOvertimeTaken,
-                note: note
-            )
+        return try rows.enumerated().dropFirst().map { index, fields in
+            guard let entry = entry(from: fields, columnCount: header.count) else {
+                throw CSVError.unreadableRow(index + 1)
+            }
+            return entry
         }
+    }
+
+    private static func entry(from fields: [String], columnCount: Int) -> TimeEntry? {
+        guard (requiredColumns...columnCount).contains(fields.count),
+              let date = DateFormatter.isoDate.date(from: fields[0]),
+              let isOffDay = bool(fields[4]),
+              let isOvertimeTaken = bool(fields.count > 5 ? fields[5] : "") else { return nil }
+        return TimeEntry(
+            date: date,
+            startTime: fields[1],
+            endTime: fields[2],
+            duration: fields[3],
+            isOffDay: isOffDay,
+            isOvertimeTaken: isOvertimeTaken,
+            note: fields.count > 6 ? fields[6] : ""
+        )
+    }
+
+    private static func bool(_ field: String) -> Bool? {
+        switch field.lowercased() {
+        case "true": true
+        case "false", "": false
+        default: nil
+        }
+    }
+
+    /// Splits CSV text into rows of fields. Quoted fields may hold commas, doubled quotes and
+    /// line breaks, and keep their spaces. Blank lines are skipped.
+    private static func records(in text: String) throws -> [[String]] {
+        enum Place { case plain, quoted, afterQuote }
+
+        var rows: [[String]] = []
+        var row: [String] = []
+        var field = String.UnicodeScalarView()
+        var place = Place.plain
+
+        func endField() {
+            let value = String(field)
+            row.append(place == .afterQuote ? value : value.trimmingCharacters(in: .whitespaces))
+            field = String.UnicodeScalarView()
+            place = .plain
+        }
+        func endRow() {
+            let isBlank = row.isEmpty && place == .plain && !field.contains { !$0.properties.isWhitespace }
+            endField()
+            if !isBlank { rows.append(row) }
+            row = []
+        }
+
+        // Scalars, not characters: Swift reads "\r\n" as one character.
+        for scalar in text.unicodeScalars {
+            switch (place, scalar) {
+            case (.quoted, "\""):
+                place = .afterQuote
+            case (.quoted, _):
+                field.append(scalar)
+            case (.afterQuote, "\""):
+                field.append(scalar)
+                place = .quoted
+            case (_, ","):
+                endField()
+            case (_, "\n"), (_, "\r"):
+                endRow()
+            case (.afterQuote, _):
+                guard scalar.properties.isWhitespace else { throw CSVError.brokenQuotes(row: rows.count + 1) }
+            case (.plain, "\"") where !field.contains { !$0.properties.isWhitespace }:
+                field = String.UnicodeScalarView()
+                place = .quoted
+            case (.plain, _):
+                field.append(scalar)
+            }
+        }
+        if place == .quoted { throw CSVError.brokenQuotes(row: rows.count + 1) }
+        endRow()
+        return rows
     }
 
     // MARK: - Writing
 
-    /// Write entries to CSV, creating parent directories if needed.
-    static func writeEntries(_ entries: [TimeEntry], to url: URL) throws {
-        let dir = url.deletingLastPathComponent()
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-
-        var lines = [header]
+    static func encode(_ entries: [TimeEntry]) -> Data {
+        var lines = [columns.joined(separator: ",")]
         for entry in entries {
-            let row = [
+            lines.append([
                 entry.dateString,
-                entry.startTime,
-                entry.endTime,
-                entry.duration,
+                escape(entry.startTime),
+                escape(entry.endTime),
+                escape(entry.duration),
                 String(entry.isOffDay),
                 String(entry.isOvertimeTaken),
-                escapeCSVField(entry.note)
-            ].joined(separator: ",")
-            lines.append(row)
+                escape(entry.note),
+            ].joined(separator: ","))
         }
-
-        let content = lines.joined(separator: "\n") + "\n"
-        try content.write(to: url, atomically: true, encoding: .utf8)
+        return Data((lines.joined(separator: "\n") + "\n").utf8)
     }
 
-    // MARK: - CSV Parsing Helpers
-
-    /// Parse a CSV line respecting quoted fields that may contain commas.
-    private static func parseCSVLine(_ line: String) -> [String] {
-        var fields: [String] = []
-        var current = ""
-        var inQuotes = false
-
-        for char in line {
-            if char == "\"" {
-                inQuotes.toggle()
-            } else if char == "," && !inQuotes {
-                fields.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
-            } else {
-                current.append(char)
-            }
-        }
-        fields.append(current.trimmingCharacters(in: .whitespaces))
-        return fields
-    }
-
-    /// Escape a field for CSV output (quote if it contains commas or quotes).
-    private static func escapeCSVField(_ field: String) -> String {
-        if field.contains(",") || field.contains("\"") || field.contains("\n") {
-            return "\"\(field.replacingOccurrences(of: "\"", with: "\"\""))\""
-        }
-        return field
+    /// Quotes a field that would not read back the same without it.
+    private static func escape(_ field: String) -> String {
+        let needsQuotes = field.unicodeScalars.contains { [",", "\"", "\n", "\r"].contains($0) }
+            || field != field.trimmingCharacters(in: .whitespaces)
+        return needsQuotes ? "\"\(field.replacingOccurrences(of: "\"", with: "\"\""))\"" : field
     }
 }

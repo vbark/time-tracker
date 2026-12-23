@@ -40,6 +40,7 @@ final class TimeTrackerViewModel {
     var settings: AppSettings
     let storage: StorageService
     let launchAtLogin = LaunchAtLoginService()
+    private let timerStore: TimerPersistenceService
 
     // MARK: - Entries
 
@@ -87,6 +88,7 @@ final class TimeTrackerViewModel {
     init(settings: AppSettings = AppSettings(), storage: StorageService? = nil) {
         self.settings = settings
         self.storage = storage ?? StorageService(settings: settings)
+        timerStore = TimerPersistenceService(defaults: settings.defaults)
         let blank = Ledger(days: [], dailyTarget: settings.dailyTargetHours)
         ledger = blank
         week = blank.week(containing: .now)
@@ -118,6 +120,13 @@ final class TimeTrackerViewModel {
         loadData()
     }
 
+    /// Uses another file as the time log. An empty path is the default in iCloud Drive.
+    func useTimeLog(atPath path: String) {
+        guard let loaded = storage.switchPrimary(to: path, carrying: entries) else { return }
+        entries = loaded
+        rebuildLedger()
+    }
+
     /// Changes the daily target and recalculates every balance against it.
     func setDailyTarget(_ hours: Double) {
         guard hours.isFinite else { return }
@@ -143,7 +152,7 @@ final class TimeTrackerViewModel {
         timerIsRunning = true
         timerStartTime = start
         timerElapsed = now.timeIntervalSince(start)
-        TimerPersistenceService.save(isRunning: true, startTime: start)
+        timerStore.save(startTime: start)
         startTimerTick()
     }
 
@@ -180,12 +189,13 @@ final class TimeTrackerViewModel {
         timerTask = nil
         timerStartTime = nil
         timerElapsed = 0
-        TimerPersistenceService.clear()
+        timerStore.clear()
         triggerConfetti()
     }
 
     private func triggerConfetti() {
-        guard let url = URL(string: "raycast-x://extensions/raycast/raycast/confetti") else { return }
+        guard settings.sandboxDirectory == nil,
+              let url = URL(string: "raycast-x://extensions/raycast/raycast/confetti") else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -251,7 +261,7 @@ final class TimeTrackerViewModel {
     }
 
     private func restoreTimer() {
-        if let savedStart = TimerPersistenceService.restore() {
+        if let savedStart = timerStore.restore() {
             timerIsRunning = true
             timerStartTime = savedStart
             timerElapsed = Date.now.timeIntervalSince(savedStart)
@@ -285,25 +295,31 @@ final class TimeTrackerViewModel {
         return addEntry(entry)
     }
 
-    func deleteEntry(_ entry: TimeEntry) {
-        let backup = entries
-        entries.removeAll { $0.id == entry.id }
-        if storage.saveEntries(entries) {
-            rebuildLedger()
-        } else {
-            entries = backup
-        }
+    @discardableResult
+    func deleteEntry(_ entry: TimeEntry) -> Bool {
+        change(entry) { entries.remove(at: $0) }
     }
 
-    func updateEntry(_ entry: TimeEntry) {
-        guard let idx = entries.firstIndex(where: { $0.id == entry.id }) else { return }
-        let backup = entries
-        entries[idx] = entry
-        if storage.saveEntries(entries) {
-            rebuildLedger()
-        } else {
-            entries = backup
+    @discardableResult
+    func updateEntry(_ entry: TimeEntry) -> Bool {
+        change(entry) { entries[$0] = entry }
+    }
+
+    /// Returns false, and leaves the entries as they were, when nothing could be saved.
+    private func change(_ entry: TimeEntry, _ apply: (Int) -> Void) -> Bool {
+        guard let index = entries.firstIndex(where: { $0.id == entry.id }) else {
+            // Entries get new ids on every load.
+            storage.report("Not saved: the time log was reloaded. Close this entry and open it again.", warning: true)
+            return false
         }
+        let backup = entries
+        apply(index)
+        guard storage.saveEntries(entries) else {
+            entries = backup
+            return false
+        }
+        rebuildLedger()
+        return true
     }
 
     // MARK: - Navigation

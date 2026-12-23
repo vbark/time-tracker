@@ -70,7 +70,9 @@ struct TimeEntry: Identifiable, Codable, Equatable, Hashable {
         guard parts.count == 2,
               let h = Double(parts[0]),
               let m = Double(parts[1]) else { return 0 }
-        return h + m / 60.0
+        let hours = h + m / 60.0
+        // "nan" and "1e99" also parse as numbers, and cannot be shown as hours.
+        return (0..<10_000).contains(hours) ? hours : 0
     }
 
     /// Date formatted as "YYYY-MM-dd" for CSV and grouping

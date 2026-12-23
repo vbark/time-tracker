@@ -23,7 +23,7 @@ struct MainView: View {
         VStack(alignment: .leading, spacing: 22) {
             BalanceHeader(vm: vm)
             CalendarCardView(vm: vm)
-            StorageWarning(storage: vm.storage)
+            StorageWarning(storage: vm.storage, reload: vm.refreshData)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
@@ -82,9 +82,10 @@ private struct TimerPane: View {
     }
 }
 
-/// Says so in the sidebar when the time log could not be read or saved cleanly.
-private struct StorageWarning: View {
+/// Says so when the time log could not be read or saved cleanly.
+struct StorageWarning: View {
     let storage: StorageService
+    var reload: (() -> Void)?
 
     var body: some View {
         if storage.hasWarning {
@@ -94,9 +95,13 @@ private struct StorageWarning: View {
                 Text(storage.statusMessage)
                     .foregroundStyle(Color.attentionText)
                     .fixedSize(horizontal: false, vertical: true)
+                if let reload {
+                    Spacer(minLength: 0)
+                    Button("Reload", action: reload)
+                        .buttonStyle(QuietButtonStyle())
+                }
             }
             .font(.system(size: 11))
-            .accessibilityElement(children: .combine)
         }
     }
 }

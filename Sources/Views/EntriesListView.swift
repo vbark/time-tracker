@@ -217,6 +217,7 @@ private struct EditEntrySheet: View {
 
     @State private var draft: EntryDraft
     @State private var isConfirmingDelete = false
+    @State private var saveFailed = false
     @Environment(\.dismiss) private var dismiss
 
     init(vm: TimeTrackerViewModel, entry: TimeEntry) {
@@ -238,6 +239,10 @@ private struct EditEntrySheet: View {
 
             EntryFields(draft: $draft)
 
+            if saveFailed {
+                StorageWarning(storage: vm.storage)
+            }
+
             HStack {
                 Button("Delete…", role: .destructive) { isConfirmingDelete = true }
                 Spacer()
@@ -253,8 +258,7 @@ private struct EditEntrySheet: View {
         .alert("Delete this entry?", isPresented: $isConfirmingDelete) {
             Button("Cancel", role: .cancel) {}
             Button("Delete", role: .destructive) {
-                vm.deleteEntry(entry)
-                dismiss()
+                if vm.deleteEntry(entry) { dismiss() } else { saveFailed = true }
             }
         } message: {
             Text("It is removed from the time log. This can't be undone.")
@@ -279,7 +283,6 @@ private struct EditEntrySheet: View {
                 isOffDay: updated.isOffDay
             )
         }
-        vm.updateEntry(updated)
-        dismiss()
+        if vm.updateEntry(updated) { dismiss() } else { saveFailed = true }
     }
 }

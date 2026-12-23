@@ -15,6 +15,12 @@ struct MenuBarView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 14)
 
+            if vm.storage.hasWarning {
+                StorageWarning(storage: vm.storage, reload: vm.refreshData)
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 12)
+            }
+
             Divider()
                 .overlay(Color.hairline)
 

@@ -34,6 +34,11 @@ let package = Package(
             name: "LedgerCheck",
             dependencies: ["TimeTrackerLedger"],
             path: "Tests/LedgerCheck"
+        ),
+        .testTarget(
+            name: "TimeTrackerTests",
+            dependencies: ["TimeTracker", "TimeTrackerLedger"],
+            path: "Tests/TimeTrackerTests"
         )
     ]
 )

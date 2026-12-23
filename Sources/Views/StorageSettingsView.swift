@@ -34,8 +34,7 @@ struct StorageSettingsView: View {
             allowsMultipleSelection: false
         ) { result in
             if case .success(let urls) = result, let url = urls.first {
-                vm.storage.setPrimaryPath(url.path)
-                vm.refreshData()
+                vm.useTimeLog(atPath: url.path)
             }
         }
     }
@@ -80,13 +79,10 @@ struct StorageSettingsView: View {
                     Text(vm.storage.statusMessage)
                         .font(.callout)
                         .foregroundStyle(vm.storage.hasWarning ? Color.attentionText : .secondary)
-                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Choose File…") { showFileImporter = true }
-                    Button("Use iCloud Drive") {
-                        vm.storage.resetToDefault()
-                        vm.refreshData()
-                    }
+                    Button("Use iCloud Drive") { vm.useTimeLog(atPath: "") }
                     .disabled(vm.settings.csvFilePath.isEmpty)
                 }
                 .controlSize(.small)
