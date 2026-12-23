@@ -227,6 +227,46 @@ struct StorageTests {
         }
     }
 
+    @Test func aLogOpenedAfterTodaysCopyWasTakenIsKeptToo() throws {
+        try withSandbox { box in
+            try box.put(Sandbox.log("a"), at: box.primary)
+            let other = box.folder.appendingPathComponent("other.csv")
+            try box.put(Sandbox.log("only"), at: other)
+            let vm = TimeTrackerViewModel(settings: box.settings)
+            vm.addEntry(entry("b"))
+            vm.useTimeLog(atPath: other.path)
+            #expect(vm.deleteEntry(vm.entries[0]) && vm.entries.isEmpty)
+            #expect(box.kept("opened_log") == [Sandbox.log("only")])
+        }
+    }
+
+    @Test func aLinkDoesNotLeadOutOfTheSandbox() throws {
+        try withSandbox { box in
+            try withSandbox { outside in
+                try outside.put(Sandbox.log("outside"), at: outside.primary)
+                let link = box.folder.appendingPathComponent("link")
+                try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside.folder)
+                box.settings.csvFilePath = link.appendingPathComponent("time_log.csv").path
+                let storage = StorageService(settings: box.settings)
+                _ = storage.loadEntries()
+                storage.saveEntries([entry("a")])
+                #expect(outside.text(outside.primary) == Sandbox.log("outside"))
+            }
+        }
+    }
+
+    @Test func savingOverAChangedBackupSaysSo() throws {
+        try withSandbox { box in
+            try box.put(Sandbox.log("a"), at: box.primary)
+            let storage = StorageService(settings: box.settings)
+            let loaded = storage.loadEntries()
+            try box.put(Sandbox.log("changed"), at: box.backup)
+            #expect(storage.saveEntries(loaded) && storage.hasWarning)
+            #expect(box.kept("replaced_backup") == [Sandbox.log("changed")])
+            #expect(storage.saveEntries(loaded) && !storage.hasWarning)
+        }
+    }
+
     /// Stopped after the new path was stored and before its backup was written, on the first
     /// run after an upgrade.
     @Test func anInterruptedSwitchDoesNotBringBackTheOldLog() throws {

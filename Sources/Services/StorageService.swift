@@ -159,6 +159,7 @@ final class StorageService {
 
         let data = CSVService.encode(entries)
         historyFailed = false
+        replacedBackup = false
         let primary = writePrimary(data)
         if primary == .changedOnDisk {
             report("Not saved: the time log was changed outside the app. Reload, then try again.", warning: true)
@@ -179,6 +180,8 @@ final class StorageService {
         case (true, _):
             if historyFailed {
                 report("Saved, but today's copy could not be added to the history folder.", warning: true)
+            } else if replacedBackup {
+                report("Saved. The backup had been changed outside the app, and that version is in the history folder.", warning: true)
             } else {
                 report(isSingleFile ? "Using local storage." : "Synced to primary and backup.", warning: false)
             }
@@ -204,7 +207,7 @@ final class StorageService {
             guard let found = try? Data(contentsOf: url) else { return .failed }
             guard found == primarySeen else { return .changedOnDisk }
             if primaryDiffers {
-                guard setAside(found, as: "primary") else { return .failed }
+                guard setAside(found, as: "replaced_primary") else { return .failed }
             }
         }
         keepDailyCopy()
@@ -218,7 +221,8 @@ final class StorageService {
         if FileManager.default.fileExists(atPath: backupURL.path) {
             guard let found = try? Data(contentsOf: backupURL) else { return false }
             if found != backupSeen {
-                guard setAside(found, as: "backup") else { return false }
+                guard setAside(found, as: "replaced_backup") else { return false }
+                replacedBackup = true
             }
         }
         // While the contents change hands the backup belongs to no log, so an interruption
@@ -245,6 +249,8 @@ final class StorageService {
     // MARK: - History
 
     private var historyFailed = false
+    /// The last backup write replaced something this app had not put there.
+    private var replacedBackup = false
 
     /// Keeps the log as it was before the day's first change, whichever file it came from.
     private func keepDailyCopy() {
@@ -276,13 +282,13 @@ final class StorageService {
         return url.lastPathComponent == Self.dailyName(DateFormatter.isoDate.string(from: date))
     }
 
-    /// Keeps a file that is about to be replaced by a different log. These are never pruned.
+    /// Keeps a log that the day's copy may not hold. These are never pruned.
     private func setAside(_ data: Data, as kind: String) -> Bool {
         let time = Date.now.formatted(.verbatim(
             "\(year: .defaultDigits)-\(month: .twoDigits)-\(day: .twoDigits)_\(hour: .twoDigits(clock: .twentyFourHour, hourCycle: .zeroBased))\(minute: .twoDigits)\(second: .twoDigits)",
             timeZone: .current, calendar: Calendar(identifier: .gregorian)
         ))
-        return addToHistory(data, name: "replaced_\(kind)_\(time)_\(UUID().uuidString.prefix(4)).csv")
+        return addToHistory(data, name: "\(kind)_\(time)_\(UUID().uuidString.prefix(4)).csv")
     }
 
     /// Writes beside the final name and moves into place, so a copy is whole or absent and
@@ -312,14 +318,18 @@ final class StorageService {
             report("That file was not used: it is the app's own backup.", warning: true)
             return nil
         }
-        if let sandbox = settings.sandboxDirectory,
-           !resolved.hasPrefix(sandbox.resolvingSymlinksInPath().path + "/") {
+        guard settings.isAllowed(url) else {
             report("That file was not used: it is outside TIMETRACKER_DATA_DIR.", warning: true)
             return nil
         }
         if let file = read(url) {
-            guard file.entries != nil else {
+            guard file.entries != nil, let data = file.data else {
                 report("That file was not used: \(file.problem).", warning: true)
+                return nil
+            }
+            // Today's copy may already hold the log being left.
+            guard setAside(data, as: "opened_log") else {
+                report("The file was not changed: no copy of it could be kept in the history folder.", warning: true)
                 return nil
             }
         } else {

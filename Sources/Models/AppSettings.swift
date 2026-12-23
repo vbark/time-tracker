@@ -39,7 +39,16 @@ final class AppSettings {
 
     // MARK: - Files
 
-    var resolvedCSVURL: URL { csvURL(forPath: csvFilePath) }
+    var resolvedCSVURL: URL {
+        let url = csvURL(forPath: csvFilePath)
+        return isAllowed(url) ? url : csvURL(forPath: "")
+    }
+
+    /// A sandbox never reaches a file outside its folder, also not through a link.
+    func isAllowed(_ url: URL) -> Bool {
+        guard let sandboxDirectory else { return true }
+        return url.resolvingSymlinksInPath().path.hasPrefix(sandboxDirectory.resolvingSymlinksInPath().path + "/")
+    }
 
     /// The primary file for a stored path. An empty path is the default location.
     func csvURL(forPath path: String) -> URL {
