@@ -6,17 +6,17 @@ import Foundation
 final class Sandbox {
     let folder = FileManager.default.temporaryDirectory.appendingPathComponent("tt-\(UUID().uuidString)")
     let settings: AppSettings
-    private let suite = "tt-tests-\(UUID().uuidString)"
 
     init() throws {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        settings = AppSettings(sandboxDirectory: folder, defaults: UserDefaults(suiteName: suite)!)
+        // A path as the name keeps the preferences file in this folder, not in ~/Library.
+        let preferences = folder.appendingPathComponent("preferences").path
+        settings = AppSettings(sandboxDirectory: folder, defaults: UserDefaults(suiteName: preferences)!)
     }
 
     func cleanUp() {
         setWritable(folder, true)
         try? FileManager.default.removeItem(at: folder)
-        settings.defaults.removePersistentDomain(forName: suite)
     }
 
     var primary: URL { folder.appendingPathComponent("time_log.csv") }
