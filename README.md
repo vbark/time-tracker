@@ -80,9 +80,9 @@ A file counts as unreadable when any row could not be written back unchanged, fo
 
 **When the log changed outside the app:** the app compares the file with what it last read before every save. If another program or another Mac changed it, nothing is saved and a warning with a **Reload** button appears. The entry form stays open and the timer keeps running; reload, then try again. One limit: a program that writes to the file without macOS file coordination, in the very moment the app saves, can still be missed.
 
-**History:** before the first change of each day, the log is copied to `history/time_log_YYYY-MM-DD.csv`. The last 60 are kept. A file that is damaged or holds a different log is copied to `history/replaced_…csv` before it is replaced; those are never removed. To restore one, quit the app and copy it over **both** the primary file and the backup, so that neither wins over the other.
+**History:** before the first change of each day, the log is copied to `history/time_log_YYYY-MM-DD.csv`. The last 60 are kept. A file or backup that is damaged or holds a different log is copied to `history/replaced_…csv` before it is replaced; those are never removed, and the app says so when it happens. A file that was cut off exactly between two rows looks like one where entries were deleted on purpose, so compare with the history if that warning is unexpected. To restore one, quit the app and copy it over **both** the primary file and the backup, so that neither wins over the other.
 
-**Custom path:** Open Settings (`⌘,`) to point the primary file anywhere (another iCloud folder, Dropbox, or a local path). The chosen file is used as it is, whatever its date, and a file that is not a time log is refused. The backup always stays in Application Support.
+**Custom path:** Open Settings (`⌘,`) to point the primary file anywhere (another iCloud folder, Dropbox, or a local path). The chosen file is used as it is, whatever its date, and a file that is not a time log, or is the app's own backup, is refused. The backup always stays in Application Support.
 
 ## Timer persistence
 
@@ -150,16 +150,16 @@ Stop the timer first. The first lines keep the app and the log as they are now, 
 ```bash
 osascript -e 'quit app "Time Tracker"'
 KEEP="$HOME/Library/Application Support/TimeTracker/rollback-$(date +%F-%H%M)"
+LOG="$(defaults read com.victor.timetracker csvFilePath 2>/dev/null)"   # empty unless you chose a file in Settings
+LOG="${LOG:-$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv}"
 mkdir -p "$KEEP"
-cp -p "$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv" "$KEEP/time_log.csv"
+cp -p "$LOG" "$KEEP/time_log.csv"
 cp -p "$HOME/Library/Application Support/TimeTracker/time_log_backup.csv" "$KEEP/"
 mv "/Applications/Time Tracker.app" "$KEEP/"
 
 cp -R "build/Time Tracker.app" /Applications/
 open "/Applications/Time Tracker.app"
 ```
-
-With a custom path in Settings, copy that file instead of the one in iCloud Drive.
 
 ### Go back to an earlier version
 
@@ -168,8 +168,9 @@ With a custom path in Settings, copy that file instead of the one in iCloud Driv
 3. Going back to 1.2.0 or older? Those versions damage notes that contain quotes, line breaks or outer spaces. This lists such fields and changes nothing:
 
    ```bash
-   python3 - "$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv" \
-       "$HOME/Library/Application Support/TimeTracker/time_log_backup.csv" <<'PY'
+   LOG="$(defaults read com.victor.timetracker csvFilePath 2>/dev/null)"
+   LOG="${LOG:-$HOME/Library/Mobile Documents/com~apple~CloudDocs/TimeTracker/time_log.csv}"
+   python3 - "$LOG" "$HOME/Library/Application Support/TimeTracker/time_log_backup.csv" <<'PY'
    import csv, sys
    for path in sys.argv[1:]:
        with open(path, newline="", encoding="utf-8-sig") as file:
@@ -181,7 +182,7 @@ With a custom path in Settings, copy that file instead of the one in iCloud Driv
    PY
    ```
 
-   If it prints any rows, edit those notes in the current version first.
+   If it prints any rows, edit those notes in the current version, quit it and run the check again. Go on only when nothing but `check done` is printed.
 4. Move the current app out of `/Applications` and the kept one back in, then open it.
 
 The log itself does not need to be restored; its format is the same. If it is wrong, restore the primary and the backup together.
@@ -199,7 +200,7 @@ A development build reads and writes the same time log as the installed app. To 
 TIMETRACKER_DATA_DIR=/tmp/timetracker-dev swift run TimeTracker
 ```
 
-With `TIMETRACKER_DATA_DIR` set, the primary file, the backup and the history live in that folder, and the daily target and the running timer are kept apart from the real ones.
+With `TIMETRACKER_DATA_DIR` set, the primary file, the backup and the history live in that folder, files outside it cannot be chosen, and each folder has its own daily target and running timer, apart from the real ones.
 
 ### Checks
 

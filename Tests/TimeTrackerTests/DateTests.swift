@@ -52,6 +52,18 @@ struct DateTests {
         }
     }
 
+    @Test func aTimerOfMoreThanADayBlocksTheMorningItEndedOn() throws {
+        try withSandbox { box in
+            try inZone("Europe/Stockholm") {
+                let long = TimeEntry(timerFrom: utc("2026-11-20T07:00:00Z"), to: utc("2026-11-21T08:00:00Z"))
+                try box.put(String(decoding: CSVService.encode([long]), as: UTF8.self), at: box.primary)
+                let ledger = TimeTrackerViewModel(settings: box.settings).ledger
+                #expect(ledger.earliestStart(on: utc("2026-11-21T08:10:00Z"), before: 550) == 540)
+                #expect(ledger.earliestStart(on: utc("2026-11-22T08:10:00Z"), before: 550) == 0)
+            }
+        }
+    }
+
     @Test func timerLengthIsTheTimeThatPassed() {
         inZone("Europe/Stockholm") {
             func check(_ start: String, _ end: String, _ times: String, _ duration: String) {

@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 
 @Observable
@@ -25,11 +26,15 @@ final class AppSettings {
         if path.isEmpty {
             self.init(sandboxDirectory: nil, defaults: .standard)
         } else {
-            self.init(
-                sandboxDirectory: URL(fileURLWithPath: path, isDirectory: true),
-                defaults: UserDefaults(suiteName: "com.victor.timetracker.dev") ?? .standard
-            )
+            let folder = URL(fileURLWithPath: path, isDirectory: true)
+            self.init(sandboxDirectory: folder, defaults: UserDefaults(suiteName: Self.sandboxSuite(for: folder))!)
         }
+    }
+
+    /// One set of preferences per folder, so nothing carries over between sandboxes.
+    static func sandboxSuite(for folder: URL) -> String {
+        let hash = SHA256.hash(data: Data(folder.standardizedFileURL.path.utf8))
+        return "com.victor.timetracker.dev." + hash.prefix(6).map { String(format: "%02x", $0) }.joined()
     }
 
     // MARK: - Files

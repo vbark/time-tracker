@@ -14,6 +14,8 @@ final class StorageService {
 
     /// True after a load in which the files exist but none could be read.
     private var loadFailed = false
+    /// The current log as it is on disk, for the day's copy. Nil when it has no entries.
+    private var current: Data?
     /// The primary's bytes as last read or written. Nil when there was no readable file.
     private var primarySeen: Data?
     /// The primary holds something other than the loaded log.
@@ -91,6 +93,7 @@ final class StorageService {
         primarySeen = primary?.data
         primaryDiffers = false
         backupSeen = nil
+        current = nil
         loadFailed = false
 
         guard primary != nil || ownBackup != nil else {
@@ -102,13 +105,14 @@ final class StorageService {
         let best = (preferPrimary || changedOutside) && primary?.entries != nil ? primary : readable.max {
             ($0.entries!.isEmpty ? 0 : 1, $0.modified) < ($1.entries!.isEmpty ? 0 : 1, $1.modified)
         }
-        guard let entries = best?.entries else {
+        guard let best, let entries = best.entries else {
             loadFailed = true
             let problem = (primary ?? ownBackup)?.problem ?? ""
             report("The time log could not be read: \(problem).", warning: true)
             return []
         }
 
+        current = entries.isEmpty ? nil : best.data
         let primaryHolds = primary?.holds(entries) ?? false
         let backupHolds = ownBackup?.holds(entries) ?? false
         primaryDiffers = primary != nil && !primaryHolds
@@ -123,6 +127,8 @@ final class StorageService {
                 report("Loaded from primary. The backup could not be updated.", warning: true)
             } else if let ownBackup, ownBackup.entries == nil {
                 report("The backup was damaged and has been replaced. The old one is in the history folder.", warning: true)
+            } else if ownBackup != nil {
+                report("Loaded from primary, which differed from the backup. The old backup is in the history folder.", warning: true)
             } else {
                 report("Loaded from primary. Backup synced.", warning: false)
             }
@@ -158,7 +164,9 @@ final class StorageService {
             report("Not saved: the time log was changed outside the app. Reload, then try again.", warning: true)
             return false
         }
+        keepDailyCopy()
         let backupSaved = !isSingleFile && writeBackup(data)
+        if primary == .written || backupSaved { current = entries.isEmpty ? nil : data }
 
         switch (primary == .written, backupSaved) {
         case (false, false):
@@ -193,14 +201,13 @@ final class StorageService {
     private func replacePrimary(at url: URL, with data: Data) -> PrimaryWrite {
         if FileManager.default.fileExists(atPath: url.path) {
             // A file that is there but cannot be read is left alone.
-            guard let current = try? Data(contentsOf: url) else { return .failed }
-            guard current == primarySeen else { return .changedOnDisk }
+            guard let found = try? Data(contentsOf: url) else { return .failed }
+            guard found == primarySeen else { return .changedOnDisk }
             if primaryDiffers {
-                guard setAside(current, as: "primary") else { return .failed }
-            } else {
-                historyFailed = !keepDailyCopy(of: current)
+                guard setAside(found, as: "primary") else { return .failed }
             }
         }
+        keepDailyCopy()
         guard write(data, to: url) else { return .failed }
         primarySeen = data
         primaryDiffers = false
@@ -209,9 +216,9 @@ final class StorageService {
 
     private func writeBackup(_ data: Data) -> Bool {
         if FileManager.default.fileExists(atPath: backupURL.path) {
-            guard let current = try? Data(contentsOf: backupURL) else { return false }
-            if current != backupSeen {
-                guard setAside(current, as: "backup") else { return false }
+            guard let found = try? Data(contentsOf: backupURL) else { return false }
+            if found != backupSeen {
+                guard setAside(found, as: "backup") else { return false }
             }
         }
         // While the contents change hands the backup belongs to no log, so an interruption
@@ -239,21 +246,34 @@ final class StorageService {
 
     private var historyFailed = false
 
-    /// Keeps the log as it was before the day's first change.
-    private func keepDailyCopy(of data: Data) -> Bool {
-        let prefix = "time_log_"
-        let name = "\(prefix)\(DateFormatter.isoDate.string(from: .now)).csv"
+    /// Keeps the log as it was before the day's first change, whichever file it came from.
+    private func keepDailyCopy() {
+        guard let current else { return }
         let folder = settings.historyDirectory
-        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) { return true }
-        guard addToHistory(data, name: name) else { return false }
-
-        let copies = ((try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [])
-            .filter { $0.hasPrefix(prefix) }
-            .sorted()
-        for old in copies.dropLast(Self.dailyCopiesKept) {
-            try? FileManager.default.removeItem(at: folder.appendingPathComponent(old))
+        let name = Self.dailyName(DateFormatter.isoDate.string(from: .now))
+        if FileManager.default.fileExists(atPath: folder.appendingPathComponent(name).path) { return }
+        guard addToHistory(current, name: name) else {
+            historyFailed = true
+            return
         }
-        return true
+
+        let copies = ((try? FileManager.default.contentsOfDirectory(
+            at: folder, includingPropertiesForKeys: [.isRegularFileKey]
+        )) ?? []).filter(isDailyCopy).sorted { $0.lastPathComponent < $1.lastPathComponent }
+        for old in copies.dropLast(Self.dailyCopiesKept) {
+            try? FileManager.default.removeItem(at: old)
+        }
+    }
+
+    private static func dailyName(_ day: String) -> String { "time_log_\(day).csv" }
+
+    /// Only files this app named, and never the one in use, may be pruned.
+    private func isDailyCopy(_ url: URL) -> Bool {
+        guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+              url.resolvingSymlinksInPath().path != primaryURL.resolvingSymlinksInPath().path else { return false }
+        let day = String(url.deletingPathExtension().lastPathComponent.dropFirst("time_log_".count))
+        guard let date = DateFormatter.isoDate.date(from: day) else { return false }
+        return url.lastPathComponent == Self.dailyName(DateFormatter.isoDate.string(from: date))
     }
 
     /// Keeps a file that is about to be replaced by a different log. These are never pruned.
@@ -287,19 +307,38 @@ final class StorageService {
     /// Returns nil, with nothing changed, when the file cannot be used.
     func switchPrimary(to path: String, carrying entries: [TimeEntry]) -> [TimeEntry]? {
         let url = settings.csvURL(forPath: path)
+        let resolved = url.resolvingSymlinksInPath().path
+        if resolved == backupURL.resolvingSymlinksInPath().path {
+            report("That file was not used: it is the app's own backup.", warning: true)
+            return nil
+        }
+        if let sandbox = settings.sandboxDirectory,
+           !resolved.hasPrefix(sandbox.resolvingSymlinksInPath().path + "/") {
+            report("That file was not used: it is outside TIMETRACKER_DATA_DIR.", warning: true)
+            return nil
+        }
         if let file = read(url) {
             guard file.entries != nil else {
                 report("That file was not used: \(file.problem).", warning: true)
                 return nil
             }
         } else {
-            guard !loadFailed, write(CSVService.encode(entries), to: url) else {
-                report("The file was not changed: nothing could be saved in the new location.", warning: true)
+            guard !loadFailed, create(url, with: CSVService.encode(entries)) else {
+                report("The file was not changed: nothing could be saved in the new location. Try again.", warning: true)
                 return nil
             }
         }
         settings.csvFilePath = path
         return loadEntries(preferPrimary: true)
+    }
+
+    /// Writes a new file, unless one has appeared there in the meantime.
+    private func create(_ url: URL, with data: Data) -> Bool {
+        var created = false
+        NSFileCoordinator().coordinate(writingItemAt: url, options: .forReplacing, error: nil) { url in
+            created = !FileManager.default.fileExists(atPath: url.path) && write(data, to: url)
+        }
+        return created
     }
 
     // MARK: - Status

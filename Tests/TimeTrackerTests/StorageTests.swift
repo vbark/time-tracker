@@ -28,7 +28,7 @@ struct StorageTests {
 
             #expect(storage.saveEntries(loaded + [entry("c")]))
             #expect(box.kept("replaced_primary") == [damage], "the damaged file is kept")
-            #expect(box.kept("time_log_").isEmpty, "and does not take the day's copy")
+            #expect(box.kept("time_log_") == [Sandbox.log("a", "b")], "and does not take the day's copy")
         }
     }
 
@@ -68,7 +68,8 @@ struct StorageTests {
         try withSandbox { box in
             try box.put(Sandbox.log("old"), at: box.backup, age: 100)
             try box.put(Sandbox.log("new"), at: box.primary)
-            #expect(StorageService(settings: box.settings).loadEntries().map(\.note) == ["new"])
+            let storage = StorageService(settings: box.settings)
+            #expect(storage.loadEntries().map(\.note) == ["new"] && storage.hasWarning)
             #expect(box.kept("replaced_backup") == [Sandbox.log("old")])
             #expect(box.text(box.backup) == Sandbox.log("new"))
         }
@@ -114,6 +115,7 @@ struct StorageTests {
             storage.saveEntries([entry("a")])
             try box.put(Sandbox.log("a", "other mac"), at: box.primary, age: 600)
             #expect(storage.loadEntries().map(\.note) == ["a", "other mac"])
+            #expect(storage.hasWarning && box.kept("replaced_backup").count == 1, "and says what it replaced")
         }
     }
 
@@ -178,17 +180,33 @@ struct StorageTests {
         }
     }
 
+    @Test func deletingTheOnlyEntryLeavesACopyWhenThePrimaryIsMissing() throws {
+        try withSandbox { box in
+            try box.put(Sandbox.log("only"), at: box.backup)
+            let vm = TimeTrackerViewModel(settings: box.settings)
+            #expect(vm.deleteEntry(vm.entries[0]))
+            #expect(box.kept("time_log_") == [Sandbox.log("only")])
+        }
+    }
+
     @Test func prunesOnlyOldDailyCopies() throws {
         try withSandbox { box in
             try FileManager.default.createDirectory(at: box.settings.historyDirectory, withIntermediateDirectories: true)
-            for n in 100..<165 {
-                try box.put("old", at: box.settings.historyDirectory.appendingPathComponent("time_log_2020-\(n).csv"))
+            for n in 0..<65 {
+                let day = Date(timeIntervalSince1970: 1_600_000_000 + Double(n) * 86_400)
+                let name = "time_log_\(DateFormatter.isoDate.string(from: day)).csv"
+                try box.put("old", at: box.settings.historyDirectory.appendingPathComponent(name))
             }
+            let mine = box.settings.historyDirectory.appendingPathComponent("time_log_0000_manual")
+            try FileManager.default.createDirectory(at: mine, withIntermediateDirectories: true)
+            try box.put("mine", at: box.settings.historyDirectory.appendingPathComponent("time_log_2020-01-01 copy.csv"))
             try box.put("mine", at: box.settings.historyDirectory.appendingPathComponent("replaced_primary_x.csv"))
             try box.put(Sandbox.log("a"), at: box.primary)
             let storage = StorageService(settings: box.settings)
             storage.saveEntries(storage.loadEntries())
-            #expect(box.kept("time_log_").count == 60 && box.kept("time_log_").contains(Sandbox.log("a")))
+            #expect(box.kept("time_log_").filter { $0 == "old" }.count == 59)
+            #expect(box.kept("time_log_").contains(Sandbox.log("a")))
+            #expect(FileManager.default.fileExists(atPath: mine.path) && box.kept("time_log_2020-01-01 copy") == ["mine"])
             #expect(box.kept("replaced_primary") == ["mine"])
         }
     }
@@ -221,6 +239,26 @@ struct StorageTests {
             box.settings.csvFilePath = other.path
             #expect(StorageService(settings: box.settings).loadEntries().map(\.note) == ["other"])
         }
+    }
+
+    @Test func theBackupAndFilesOutsideTheSandboxAreNotSwitchedTo() throws {
+        try withSandbox { box in
+            try box.put(Sandbox.log("work"), at: box.primary)
+            let outside = FileManager.default.temporaryDirectory.appendingPathComponent("tt-\(UUID().uuidString).csv")
+            try box.put(Sandbox.log("outside"), at: outside)
+            defer { try? FileManager.default.removeItem(at: outside) }
+            let storage = StorageService(settings: box.settings)
+            let loaded = storage.loadEntries()
+            #expect(storage.switchPrimary(to: box.backup.path, carrying: loaded) == nil)
+            #expect(storage.switchPrimary(to: outside.path, carrying: loaded) == nil)
+            #expect(box.settings.csvFilePath.isEmpty)
+        }
+    }
+
+    @Test func eachSandboxHasItsOwnPreferences() {
+        let a = AppSettings.sandboxSuite(for: URL(fileURLWithPath: "/tmp/a"))
+        #expect(a != AppSettings.sandboxSuite(for: URL(fileURLWithPath: "/tmp/b")))
+        #expect(a == AppSettings.sandboxSuite(for: URL(fileURLWithPath: "/tmp/a", isDirectory: true)))
     }
 
     @Test func aBadFileIsNotSwitchedTo() throws {

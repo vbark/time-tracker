@@ -107,11 +107,9 @@ private struct MoveStartButton: View {
     let range: ClosedRange<Int>
 
     @State private var isOpen = false
-    @State private var picked = Date.now
 
     var body: some View {
         Button {
-            picked = Self.date(range.upperBound)
             isOpen = true
         } label: {
             HStack(spacing: 3) {
@@ -125,10 +123,28 @@ private struct MoveStartButton: View {
         .buttonStyle(.plain)
         .help("Began earlier? Move the start back")
         .accessibilityLabel("\(title). Move the start back")
-        .popover(isPresented: $isOpen, arrowEdge: .bottom) { form }
+        .popover(isPresented: $isOpen, arrowEdge: .bottom) {
+            MoveStartForm(range: range) { minute in
+                vm.moveTimerStart(toMinute: minute)
+                isOpen = false
+            }
+        }
+    }
+}
+
+private struct MoveStartForm: View {
+    let range: ClosedRange<Int>
+    let move: (Int) -> Void
+
+    @State private var picked: Date
+
+    init(range: ClosedRange<Int>, move: @escaping (Int) -> Void) {
+        self.range = range
+        self.move = move
+        _picked = State(initialValue: Self.date(range.upperBound))
     }
 
-    private var form: some View {
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("Started at")
@@ -136,9 +152,8 @@ private struct MoveStartButton: View {
                 TimePicker(label: "Started at", selection: $picked, range: Self.date(range.lowerBound)...Self.date(range.upperBound))
                 Button("Move start") {
                     if let minute = ClockFormat.minutes(from: DateFormatter.formTime.string(from: picked)) {
-                        vm.moveTimerStart(toMinute: minute)
+                        move(minute)
                     }
-                    isOpen = false
                 }
                 .keyboardShortcut(.defaultAction)
                 .disabled(picked >= Self.date(range.upperBound))

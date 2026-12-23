@@ -7,7 +7,7 @@ To install or go back to an earlier version, see the README.
 ### Your time log
 
 - Moving to another time zone while the app runs no longer shifts entries to the day before.
-- A damaged or half-synced file can no longer replace a good one. Rows that cannot be read are never dropped.
+- A damaged file can no longer replace a good one, and rows that cannot be read are never dropped. When a file that differs from the backup is loaded, the app says so and keeps the old backup in the history folder.
 - Changes made to the file outside the app are not overwritten. The app asks you to reload instead.
 - A copy of the log is kept for each day it changed, for the last 60 of them, in `~/Library/Application Support/TimeTracker/history`.
 - Quotes and line breaks in notes survive a save.

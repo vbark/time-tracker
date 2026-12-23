@@ -452,7 +452,11 @@ extension TimeEntry {
     var session: Session? {
         guard let start = ClockFormat.minutes(from: startTime),
               let end = ClockFormat.minutes(from: endTime) else { return nil }
-        return Session(startMinute: start, endMinute: end, isOff: isOffDay)
+        var session = Session(startMinute: start, endMinute: end, isOff: isOffDay)
+        // A timer that ran for more than a day: the clock times leave out the whole days.
+        let wholeDays = ((durationHours - session.durationHours) / 24).rounded()
+        if wholeDays > 0 { session.endMinute += Int(wholeDays) * 1440 }
+        return session
     }
 }
 
