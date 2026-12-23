@@ -200,7 +200,7 @@ A development build reads and writes the same time log as the installed app. To 
 TIMETRACKER_DATA_DIR=/tmp/timetracker-dev swift run TimeTracker
 ```
 
-With `TIMETRACKER_DATA_DIR` set, the primary file, the backup and the history live in that folder, files outside it cannot be chosen, and each folder has its own daily target and running timer, apart from the real ones.
+With `TIMETRACKER_DATA_DIR` set, the primary file, the backup and the history live in that folder, files outside it cannot be chosen in Settings, and each folder has its own daily target and running timer, apart from the real ones. Use a plain folder: links placed inside it are followed, so do not link to the real log.
 
 ### Checks
 
