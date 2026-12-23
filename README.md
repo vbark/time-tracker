@@ -72,7 +72,7 @@ date,start_time,end_time,duration,is_off_day,is_overtime_taken,note
 | **Timer state** | UserDefaults | Running timer survives restarts |
 | **Settings** | UserDefaults | Daily target hours, storage path, preferences |
 
-**Dual-storage:** Every save writes to primary and backup. On load, the newer file wins, but a file without entries never wins over one that has some. If the backup is used and it differs from the primary (or the primary is missing), a warning appears in the sidebar and in Settings.
+**Dual-storage:** Every save writes to primary and backup. On load, the newer file wins, but a file without entries never wins over one that has some. The exception is a primary file that was changed outside the app while it was running: on reload it wins whatever its date, because iCloud Drive can deliver a file with an older date. If the backup is used and it differs from the primary (or the primary is missing), a warning appears in the sidebar and in Settings.
 
 **When a file cannot be read:** the other file is used instead, with a warning. If neither can be read, the app shows an empty log and refuses to save, so the files on disk are not replaced. A timer that cannot be saved keeps running until it can.
 
